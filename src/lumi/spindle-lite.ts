@@ -29,6 +29,8 @@ export interface ContextHandlerContext {
 
 export interface InterceptorContext {
   chatId: string;
+  generationId?: string;
+  isDryRun?: boolean;
   connectionId: string;
   personaId: string;
   generationType: string;
@@ -66,8 +68,8 @@ export interface SpindleApiLite {
     onDenied?(handler: (detail: { permission: string; operation: string }) => void): (() => void) | void;
   };
   log: { info(message: string, ...args: unknown[]): void; warn(message: string, ...args: unknown[]): void; error(message: string, ...args: unknown[]): void };
-  registerContextHandler(handler: (context: ContextHandlerContext) => Promise<ContextHandlerContext>, priority?: number, options?: { timeoutMs?: number }): void;
-  registerInterceptor(handler: (messages: LumiLlmMessage[], context: InterceptorContext) => Promise<LumiLlmMessage[] | { messages: LumiLlmMessage[]; breakdown?: Array<{ messageIndex: number; name?: string }> }>, priority?: number): void;
+  registerContextHandler(handler: (context: ContextHandlerContext, signal?: AbortSignal) => Promise<ContextHandlerContext>, priority?: number, options?: { timeoutMs?: number; required?: boolean }): void;
+  registerInterceptor(handler: (messages: LumiLlmMessage[], context: InterceptorContext) => Promise<LumiLlmMessage[] | { messages: LumiLlmMessage[]; breakdown?: Array<{ messageIndex: number; name?: string }> }>, priority?: number, options?: { required?: boolean }): void;
   on(event: 'GENERATION_STARTED', handler: (payload: GenerationStartedPayload, userId?: string) => void | Promise<void>): (() => void) | void;
   on(event: 'GENERATION_ENDED', handler: (payload: GenerationEndedPayload, userId?: string) => void | Promise<void>): (() => void) | void;
   on(event: 'GENERATION_STOPPED', handler: (payload: GenerationStoppedPayload, userId?: string) => void | Promise<void>): (() => void) | void;

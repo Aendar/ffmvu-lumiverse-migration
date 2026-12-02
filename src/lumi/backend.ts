@@ -12,7 +12,7 @@ import { createReducerRegistry } from '../shared/reducer-registry.js';
 import { CURRENT_REDUCER_VERSION, LEGACY_REDUCER_VERSION } from '../shared/state-schema.js';
 import { computeRecentChanges, narrativeTimestampFromState } from '../shared/recent-changes.js';
 import { computeRecentStateHistory } from '../shared/state-history.js';
-import { assertGuiIntent } from '../shared/domain/gui-intents.js';
+import { assertGuiIntent, buildStatePatch } from '../shared/domain/gui-intents.js';
 import { validateGameStartPayload, type GameStartPayload } from '../shared/domain/gamestart.js';
 import { activePrefixHash } from '../transcript-fingerprint.js';
 import { AttemptContextRegistry, EarlyGenerationRegistry, type FrozenAttemptContext } from './attempt-context.js';
@@ -64,6 +64,16 @@ interface PatchFailureTelemetry {
   failureMessage: string;
   failurePath?: string;
 }
+
+/**
+ * The model never saw this attempt's frozen MODEL_STATE (the host skipped or
+ * timed out our interceptor), so any patch it wrote was authored blind. The
+ * prose is kept; the state stays on the frozen base and the next turn is open.
+ */
+const MODEL_STATE_NOT_INJECTED: PatchFailureTelemetry = {
+  failureClass: 'model_state_not_injected',
+  failureMessage: 'MODEL_STATE_NOT_INJECTED: the prompt for this generation did not receive the frozen MODEL_STATE; its state patch was not applied',
+};
 
 function classifyPatchFailure(error: unknown): PatchFailureTelemetry {
   const failureMessage = String(error);
@@ -645,6 +655,10 @@ async function buildNarrativeHistoryContext(
 
 async function ensureBootstrap(scope: StateScope, messages: LumiChatMessage[]): Promise<string> {
   const rt = runtime(scope.userId);
+  // A freshly branched chat may still be adopting its source state; never
+  // race it with an empty default genesis.
+  const adopting = pendingForks.get(forkKey(scope.userId, scope.chatId));
+  if (adopting) await adopting.catch(() => undefined);
   const root = await rt.anchors.readRoot(scope);
   if (root) return root.baseNodeId;
   const transcript = toHostTranscript(messages);
@@ -659,6 +673,181 @@ async function ensureBootstrap(scope: StateScope, messages: LumiChatMessage[]): 
     provenance: { source: 'lumiverse-live-probe', bridgeVersion: BRIDGE_VERSION, note: 'Fresh Lumi bootstrap; no legacy stat_data imported.' },
   });
   return genesis.nodeId;
+}
+
+// ─── Lumiverse chat branches ───────────────────────────────────────────────
+
+const pendingForks = new Map<string, Promise<void>>();
+function forkKey(userId: string, chatId: string): string { return userId + '\u0000' + chatId; }
+
+interface ChatForkedPayload {
+  sourceChatId?: string;
+  forkedChatId?: string;
+  forkedAtMessageId?: string;
+  messageIdMap?: Record<string, string>;
+}
+
+function activeText(message: LumiChatMessage): string {
+  const swipeId = Number.isInteger(message.swipe_id) ? message.swipe_id : 0;
+  return Array.isArray(message.swipes) && message.swipes[swipeId] !== undefined ? String(message.swipes[swipeId]) : String(message.content ?? '');
+}
+
+async function forkBoundary(messages: LumiChatMessage[], throughIndex: number): Promise<import('../persistence/types.js').TranscriptBaseBoundary | undefined> {
+  if (throughIndex < 0) return undefined;
+  const transcript = toHostTranscript(messages);
+  const through = transcript[throughIndex];
+  return {
+    throughMessageId: through.id,
+    activePrefixHash: await activePrefixHash(transcript, through.id),
+    fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
+  };
+}
+
+/**
+ * Lumiverse "Branch" and "Edit & Send" copy messages into a NEW chat id.
+ * Without this, the branch had no FFMVU root and the next generation silently
+ * bootstrapped an empty default state in the middle of the story.
+ *
+ * The branch inherits the source state at the fork point. When the fork point
+ * is an FFMVU assistant reply, that reply is replayed as a committed attempt
+ * on top of the pre-reply state, so both continuing after it and
+ * regenerating/swiping it (what Edit & Send does) resolve correctly.
+ */
+async function adoptForkedChatState(payload: ChatForkedPayload, userId: string): Promise<void> {
+  const sourceChatId = String(payload?.sourceChatId ?? '');
+  const forkedChatId = String(payload?.forkedChatId ?? '');
+  const forkedAtMessageId = String(payload?.forkedAtMessageId ?? '');
+  const idMap = payload?.messageIdMap ?? {};
+  if (!userId || !sourceChatId || !forkedChatId || !forkedAtMessageId) return;
+
+  const rt = runtime(userId);
+  const sourceScope: StateScope = { userId, chatId: sourceChatId };
+  const forkScope: StateScope = { userId, chatId: forkedChatId };
+  const sourceRoot = await rt.anchors.readRoot(sourceScope);
+  if (!sourceRoot) return; // not an FFMVU chat
+  if (await rt.anchors.readRoot(forkScope)) return; // already has state
+  knownScopeByChat.set(forkedChatId, forkScope);
+
+  const unavailable = (reason: string) => publish(userId, {
+    phase: 'fork_state_unavailable', chatId: forkedChatId, sourceChatId, forkedAtMessageId, reason,
+    note: 'This branch has no FFMVU state. Import a snapshot here, or branch from a point where the source chat state is healthy.',
+  });
+
+  const sourceMessages = await spindle.chat.getMessages(sourceChatId);
+  const cut = sourceMessages.findIndex(item => String(item.id) === forkedAtMessageId);
+  if (cut < 0) return unavailable('fork point not found in source chat');
+  const prefix = sourceMessages.slice(0, cut + 1);
+  const head = await rt.resolver.resolve(sourceScope, sourceRoot.baseNodeId, toHostTranscript(prefix));
+  if (head.health !== 'ok') return unavailable(`source state at fork point is ${head.health}: ${head.reason ?? ''}`.trim());
+
+  const forkMessages = await spindle.chat.getMessages(forkedChatId);
+  const forkedAtCopyId = idMap[forkedAtMessageId] ?? String(forkMessages.at(-1)?.id ?? '');
+  const forkCut = forkMessages.findIndex(item => String(item.id) === forkedAtCopyId);
+  if (forkCut < 0) return unavailable('fork point copy not found in branch');
+
+  // Is the fork point an FFMVU-tracked assistant reply?
+  const tail = prefix[cut];
+  let replay: { anchor: AnchorRecord; attempt: TranscriptAttempt; swipeId: number } | null = null;
+  if (tail.role === 'assistant') {
+    const swipeId = Number.isInteger(tail.swipe_id) ? tail.swipe_id : 0;
+    const index = await rt.variants.read(sourceScope, String(tail.id));
+    const variantId = index?.bySwipeIndex[swipeId];
+    const anchor = variantId ? await rt.anchors.read(sourceScope, variantId) : null;
+    const attempt = anchor?.lastAttemptId ? await rt.attempts.read(sourceScope, anchor.lastAttemptId) : null;
+    if (anchor && attempt) replay = { anchor, attempt, swipeId };
+  }
+
+  if (!replay) {
+    const snapshot = await rt.state.exportPortableSnapshot(sourceScope, head.nodeId);
+    const created = await rt.state.importChatFork(forkScope, snapshot, await forkBoundary(forkMessages, forkCut), { sourceChatId, forkedAtMessageId });
+    publish(userId, { phase: 'fork_state_adopted', chatId: forkedChatId, sourceChatId, forkedAtMessageId, finalNodeId: created.nodeId, finalStateHash: created.stateHash, replayedReply: false });
+    return;
+  }
+
+  // Seed the pre-reply state, then replay the reply as one committed attempt.
+  const before = await rt.state.materializer.materialize(sourceScope, replay.anchor.initialBaseNodeId);
+  const after = await rt.state.materializer.materialize(sourceScope, head.nodeId);
+  const snapshot = await rt.state.exportPortableSnapshot(sourceScope, replay.anchor.initialBaseNodeId);
+  const base = await rt.state.importChatFork(forkScope, snapshot, await forkBoundary(forkMessages, forkCut - 1), { sourceChatId, forkedAtMessageId });
+
+  const forkReply = forkMessages[forkCut];
+  const reconciled = await rt.variants.reconcileWholesale(forkScope, String(forkReply.id), swipeObservations(forkReply));
+  const forkSwipeId = Number.isInteger(forkReply.swipe_id) ? forkReply.swipe_id : 0;
+  const variantId = reconciled.index?.bySwipeIndex[forkSwipeId];
+  const storedMessageTextHash = variantId ? reconciled.index?.swipeFingerprints[variantId]?.storedMessageTextHash : undefined;
+  if (reconciled.status !== 'ok' || !variantId || !storedMessageTextHash) return unavailable('could not index the copied fork-point reply');
+
+  const attemptId = createId('attempt');
+  const patch = buildStatePatch(before.state, after.state);
+  const replayed = patch.length
+    ? await rt.state.commitPatch(forkScope, {
+        parentNodeId: base.nodeId,
+        expectedParentStateHash: base.stateHash,
+        patch,
+        kind: 'model',
+        anchor: { messageId: String(forkReply.id), variantId, generationId: 'chat-fork', attemptId, messageRole: 'assistant', lineageAnchorId: variantId },
+        requestId: attemptId,
+        note: 'chat-fork-replay',
+      })
+    : null;
+  const tip = replayed ?? base;
+  const projection = await rt.state.getProjectionForNode(forkScope, base.nodeId);
+  const now = isoNow();
+  await rt.attempts.append({
+    id: attemptId,
+    scope: forkScope,
+    variantId,
+    messageId: String(forkReply.id),
+    generationId: 'chat-fork',
+    generationType: replay.attempt.generationType,
+    ordinal: 1,
+    baseNodeId: base.nodeId,
+    baseStateHash: base.stateHash,
+    projectionSourceKind: projection.sourceKind,
+    ...(projection.sourceNodeId ? { projectionSourceNodeId: projection.sourceNodeId } : {}),
+    ...(projection.sourceStateHash ? { projectionSourceStateHash: projection.sourceStateHash } : {}),
+    ...(projection.sourceBaseId ? { projectionSourceBaseId: projection.sourceBaseId } : {}),
+    projectionVersion: projection.projectionVersion,
+    promptProtocolVersion: projection.promptProtocolVersion,
+    promptViewHash: projection.viewHash,
+    modelCommitId: replayed?.nodeId ?? null,
+    status: replayed ? 'committed' : 'no_patch',
+    storedMessageTextHash,
+    finalNodeId: tip.nodeId,
+    finalStateHash: tip.stateHash,
+    ...(replay.attempt.narrativeTimestamp ? { narrativeTimestamp: structuredClone(replay.attempt.narrativeTimestamp) } : {}),
+    createdAt: now,
+  });
+  await rt.anchors.put({
+    variantId,
+    scope: forkScope,
+    messageId: String(forkReply.id),
+    observedSwipeIndex: forkSwipeId,
+    initialBaseNodeId: base.nodeId,
+    initialBaseStateHash: base.stateHash,
+    attemptIds: [attemptId],
+    lastAttemptId: attemptId,
+    storedMessageTextHash,
+    tipNodeId: tip.nodeId,
+    status: replayed ? 'committed' : 'no_patch',
+    createdAt: now,
+    updatedAt: now,
+  });
+  publish(userId, { phase: 'fork_state_adopted', chatId: forkedChatId, sourceChatId, forkedAtMessageId, finalNodeId: tip.nodeId, finalStateHash: tip.stateHash, replayedReply: true });
+}
+
+function onChatForked(payload: ChatForkedPayload, userId?: string): Promise<void> | void {
+  const forkedChatId = String(payload?.forkedChatId ?? '');
+  if (!userId || !forkedChatId) return;
+  const key = forkKey(userId, forkedChatId);
+  const job = adoptForkedChatState(payload, userId)
+    .catch(error => {
+      spindle.log.error('[FFMVU] chat fork state adoption failed', error);
+      publish(userId, { phase: 'fork_state_unavailable', chatId: forkedChatId, sourceChatId: String(payload?.sourceChatId ?? ''), reason: String(error) });
+    })
+    .finally(() => { if (pendingForks.get(key) === job) pendingForks.delete(key); });
+  pendingForks.set(key, job);
+  return job;
 }
 
 async function prepareGeneration(context: { userId: string; chatId: string; generationType: string }, targetMessageId?: string): Promise<{ ok: true } | { ok: false; reason: string }> {
@@ -974,6 +1163,18 @@ async function finalizeContinueModelCommit(payload: GenerationEndedPayload, pend
       currentAnchor.updatedAt = isoNow();
       await rt.anchors.put(currentAnchor);
     };
+
+    if (!pending.injectionMode) {
+      const failure = MODEL_STATE_NOT_INJECTED;
+      await writeContinueEvidence('failed_patch', null, pending.baseNodeId, {}, undefined, failure);
+      publish(userId, {
+        phase: 'failed_patch', chatId: payload.chatId, generationId: payload.generationId, messageId: saved.id,
+        variantId: pending.continuePreVariantId, generationType: 'continue',
+        error: failure.failureMessage, failureClass: failure.failureClass, failurePath: null,
+        stateMutationRejected: true, nextTurnAllowed: true,
+      });
+      return;
+    }
 
     let evidence: ReturnType<typeof resolveContinueJsonPatchEvidence>;
     try {
@@ -1369,6 +1570,17 @@ async function finalizeModelCommit(payload: GenerationEndedPayload): Promise<voi
     const storedText = Array.isArray(saved.swipes) && saved.swipes[swipeId] !== undefined ? String(saved.swipes[swipeId]) : String(saved.content ?? '');
     const rawGeneration = payload.content !== undefined ? String(payload.content) : undefined;
     const rawGenerationHash = rawGeneration !== undefined ? await canonicalHash(rawGeneration) : undefined;
+
+    if (!pending.injectionMode) {
+      const failure = MODEL_STATE_NOT_INJECTED;
+      await writeEvidence(saved, variantId, swipeId, storedMessageTextHash, 'failed_patch', null, pending.baseNodeId, rawGenerationHash ? { rawGenerationHash } : {}, failure);
+      publish(userId, {
+        phase: 'failed_patch', chatId: payload.chatId, generationId: payload.generationId, messageId: saved.id, variantId,
+        error: failure.failureMessage, failureClass: failure.failureClass, failurePath: null,
+        stateMutationRejected: true, nextTurnAllowed: true,
+      });
+      return;
+    }
 
     let evidence: ReturnType<typeof resolveFinalJsonPatchEvidence>;
     try { evidence = resolveFinalJsonPatchEvidence(rawGeneration, storedText); }
@@ -1787,7 +1999,7 @@ async function reconcileSwipePayload(payload: SwipeEventPayload, callbackUserId?
   }
 }
 
-const contextHandler = async (context: import('./spindle-lite.js').ContextHandlerContext): Promise<import('./spindle-lite.js').ContextHandlerContext> => {
+const contextHandler = async (context: import('./spindle-lite.js').ContextHandlerContext, signal?: AbortSignal): Promise<import('./spindle-lite.js').ContextHandlerContext> => {
   traceInternal(context.userId, 'context_handler_enter', {
     chatId: context.chatId,
     generationType: context.generationType,
@@ -1810,7 +2022,17 @@ const contextHandler = async (context: import('./spindle-lite.js').ContextHandle
   }
   try {
     const early = earlyGenerations.peek(context.chatId);
+    if (signal?.aborted) return context;
     const prepared = await prepareGeneration(context, early?.targetMessageId);
+    if (prepared.ok && signal?.aborted) {
+      // The host already gave up on this handler (timeout or stop) and moved on
+      // without our freeze. Never leave a frozen attempt behind for a prompt we
+      // did not shape; finalization would otherwise commit its patch blindly.
+      const orphan = contexts.getForScope({ userId: context.userId, chatId: context.chatId });
+      if (orphan) contexts.release(orphan);
+      publish(context.userId, { phase: 'blocked', chatId: context.chatId, generationId: early?.generationId ?? null, reason: 'context_handler_aborted_by_host' });
+      return context;
+    }
     if (!prepared.ok) {
       publish(context.userId, { phase: 'blocked', chatId: context.chatId, generationId: early?.generationId ?? null, reason: prepared.reason });
       return { ...context, cancelGeneration: true };
@@ -1857,7 +2079,16 @@ function injectNoPatchProbe(messages: import('./spindle-lite.js').LumiLlmMessage
 }
 
 const interceptorHandler = async (messages: import('./spindle-lite.js').LumiLlmMessage[], context: import('./spindle-lite.js').InterceptorContext) => {
+  if (context.isDryRun === true) return messages;
   const pending = contexts.getForChat(context.chatId);
+  if (pending && context.generationId && pending.generationId && context.generationId !== pending.generationId) {
+    traceInternal(pending.scope.userId, 'interceptor_generation_mismatch', {
+      chatId: context.chatId,
+      interceptorGenerationId: context.generationId,
+      pendingGenerationId: pending.generationId,
+    });
+    return messages;
+  }
   if (!pending) {
     const scope = knownScopeByChat.get(context.chatId);
     if (scope) traceInternal(scope.userId, 'interceptor_without_pending_context', {
@@ -1910,14 +2141,14 @@ function tryRegisterContext(): void {
     spindle.log.error('[FFMVU] preAssemblyGenerationContext contract >=1 is required; context bridge stays inert.');
     return;
   }
-  spindle.registerContextHandler(contextHandler, 20, { timeoutMs: 10_000 });
+  spindle.registerContextHandler(contextHandler, 20, { timeoutMs: 30_000, required: true });
   contextRegistered = true;
   spindle.log.info('[FFMVU] Context Handler registered.');
 }
 
 function tryRegisterInterceptor(): void {
   if (interceptorRegistered || !spindle.permissions.has('interceptor')) return;
-  spindle.registerInterceptor(interceptorHandler, 90);
+  spindle.registerInterceptor(interceptorHandler, 90, { required: true });
   interceptorRegistered = true;
   spindle.log.info('[FFMVU] Prompt interceptor registered.');
 }
@@ -1979,6 +2210,7 @@ spindle.permissions.onChanged(({ permission, granted }) => {
   }
 });
 
+spindle.on('CHAT_FORKED', (payload, userId) => onChatForked(payload, userId));
 spindle.on('MESSAGE_EDITED', (payload, userId) => reconcileMessageEditPayload(payload, userId));
 spindle.on('MESSAGE_SWIPED', (payload, userId) => reconcileSwipePayload(payload, userId));
 spindle.on('SWIPE_EDITED', (payload, userId) => reconcileSwipePayload(payload, userId));

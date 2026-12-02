@@ -352,7 +352,30 @@ export class StateService {
     return { ...portableWithoutHash, snapshotHash };
   }
 
-  async importPortableSnapshot(scope: StateScope, snapshot: PortableSnapshot, transcriptBoundary?: TranscriptBaseBoundary): Promise<MaterializedState> {
+  /**
+   * Seed a Lumiverse chat branch (CHAT_FORKED) from the source chat's state at
+   * the fork point. Unlike a portable-snapshot import, the copied transcript is
+   * the same story, so earlier messages stay in model history.
+   */
+  async importChatFork(
+    scope: StateScope,
+    snapshot: PortableSnapshot,
+    transcriptBoundary: TranscriptBaseBoundary | undefined,
+    fork: { sourceChatId: string; forkedAtMessageId: string },
+  ): Promise<MaterializedState> {
+    return this.importPortableSnapshot(scope, snapshot, transcriptBoundary, {
+      source: 'chat-fork',
+      sourceChatId: fork.sourceChatId,
+      forkedAtMessageId: fork.forkedAtMessageId,
+    });
+  }
+
+  async importPortableSnapshot(
+    scope: StateScope,
+    snapshot: PortableSnapshot,
+    transcriptBoundary?: TranscriptBaseBoundary,
+    provenanceOverride?: Record<string, unknown>,
+  ): Promise<MaterializedState> {
     const normalized = await this.verifyPortableSnapshot(snapshot);
     return this.createGenesis(scope, {
       state: normalized,
@@ -373,6 +396,7 @@ export class StateService {
         sourceStateHash: snapshot.source.stateHash,
         sourceSnapshotHash: snapshot.snapshotHash,
         sourceCreatedAt: snapshot.createdAt,
+        ...(provenanceOverride ?? {}),
       },
     });
   }
