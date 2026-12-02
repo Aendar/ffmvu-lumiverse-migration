@@ -51,6 +51,15 @@ function hasOwn(record: unknown, key: string): boolean {
 }
 function deny(message: string): never { throw new Error('MODEL_PATCH_UNAUTHORIZED: ' + message); }
 
+/**
+ * Entities created by an earlier root `add` in the same patch. A model often
+ * creates a record and then fills or corrects one of its fields a few ops
+ * later; those follow-ups target an entity that is new to the frozen parent
+ * but already exists in the working state, so they are authorized.
+ */
+type CreatedInPatch = Set<string>;
+function createdKey(label: string, id: string): string { return label + '\u0000' + id; }
+
 function authorizeProjectedCollection(
   operation: JsonPatchOperation,
   parts: string[],
@@ -58,6 +67,7 @@ function authorizeProjectedCollection(
   visibleIds: readonly string[],
   label: string,
   idIndex: number,
+  created: CreatedInPatch,
 ): void {
   const id = parts[idIndex];
   if (!id) deny(label + ' id missing');
@@ -66,7 +76,9 @@ function authorizeProjectedCollection(
     if (!visibleIds.includes(id)) deny(label + ' entity omitted from frozen projection: ' + id);
     return;
   }
+  if (created.has(createdKey(label, id))) return;
   if (operation.op !== 'add' || parts.length !== idIndex + 1) deny('new ' + label + ' must be one exact add at entity root: ' + id);
+  created.add(createdKey(label, id));
 }
 function numericNpcId(id: string): number | null {
   const match = /^npc_(\d{4,})$/.exec(id);
@@ -114,6 +126,7 @@ export function assertModelPatchAuthorization(
   const nextNpcOps: JsonPatchOperation[] = [];
   const currentTurn = Math.max(0, Math.trunc(Number(baseState.Narrative.Turn) || 0));
   let turnWriteCount = 0;
+  const created: CreatedInPatch = new Set();
 
   for (const operation of operations) {
     const parts = pointerParts(operation.path);
@@ -133,14 +146,15 @@ export function assertModelPatchAuthorization(
       const section = parts[1] as keyof ModelPatchAuthorizationView['worldCalc'];
       if (!['Factions', 'Locations', 'Ruins', 'Events'].includes(section)) deny('unknown World_Calc section: ' + String(parts[1]));
       const collection = asRecord(baseState.World_Calc)[section];
-      authorizeProjectedCollection(operation, parts, collection, authorization.worldCalc[section], 'World_Calc/' + section, 2);
+      authorizeProjectedCollection(operation, parts, collection, authorization.worldCalc[section], 'World_Calc/' + section, 2, created);
       continue;
     }
     if (parts[0] === 'Familiar') {
       const familiarId = parts[1];
       const exists = hasOwn(baseState.Familiar, familiarId);
-      authorizeProjectedCollection(operation, parts, baseState.Familiar, authorization.familiarIds, 'Familiar', 1);
-      if (!exists) {
+      const followUp = !exists && created.has(createdKey('Familiar', familiarId));
+      authorizeProjectedCollection(operation, parts, baseState.Familiar, authorization.familiarIds, 'Familiar', 1, created);
+      if (!exists && !followUp) {
         if (!hasOwn(baseState.Narrative.NPCs, familiarId)) deny('new Familiar must promote an existing Narrative.NPCs actor: ' + familiarId);
         if (!authorization.npcIds.includes(familiarId)) deny('Familiar source NPC omitted from frozen projection: ' + familiarId);
         if (!('value' in operation) || !isRecord(operation.value) || operation.value.ID !== familiarId) {
@@ -176,34 +190,34 @@ export function assertModelPatchAuthorization(
     if (parts[1] === 'NPCs') {
       const id = parts[2];
       const exists = hasOwn(baseState.Narrative.NPCs, id);
-      authorizeProjectedCollection(operation, parts, baseState.Narrative.NPCs, authorization.npcIds, 'Narrative.NPCs', 2);
+      authorizeProjectedCollection(operation, parts, baseState.Narrative.NPCs, authorization.npcIds, 'Narrative.NPCs', 2, created);
       if (!exists) newNpcIds.push(id);
       continue;
     }
     if (parts[1] === 'Relationships') {
-      authorizeProjectedCollection(operation, parts, baseState.Narrative.Relationships, authorization.relationshipIds, 'Narrative.Relationships', 2);
+      authorizeProjectedCollection(operation, parts, baseState.Narrative.Relationships, authorization.relationshipIds, 'Narrative.Relationships', 2, created);
       continue;
     }
     if (parts[1] === 'GM_Notes') {
       if (parts[2] !== 'Active') deny('only GM_Notes.Active is model-writable');
-      authorizeProjectedCollection(operation, parts, baseState.Narrative.GM_Notes.Active, authorization.gmNoteIds, 'Narrative.GM_Notes.Active', 3);
+      authorizeProjectedCollection(operation, parts, baseState.Narrative.GM_Notes.Active, authorization.gmNoteIds, 'Narrative.GM_Notes.Active', 3, created);
       continue;
     }
     if (parts[1] === 'Chekhov') {
       if (!authorization.allowChekhov) deny('Chekhov is retired in this state schema');
       if (parts[2] !== 'Active') deny('Chekhov audit/archive fields are backend-owned');
       const legacyNarrative = baseState.Narrative as unknown as Record<string, unknown>;
-      authorizeProjectedCollection(operation, parts, asRecord(legacyNarrative.Chekhov).Active, authorization.chekhovIds, 'Narrative.Chekhov.Active', 3);
+      authorizeProjectedCollection(operation, parts, asRecord(legacyNarrative.Chekhov).Active, authorization.chekhovIds, 'Narrative.Chekhov.Active', 3, created);
       continue;
     }
     if (parts[1] === 'WorldSim') {
       if (parts[2] === 'LastShift' && parts.length === 3) continue;
       if (parts[2] === 'Threads') {
-        authorizeProjectedCollection(operation, parts, baseState.Narrative.WorldSim.Threads, authorization.worldSimThreadIds, 'Narrative.WorldSim.Threads', 3);
+        authorizeProjectedCollection(operation, parts, baseState.Narrative.WorldSim.Threads, authorization.worldSimThreadIds, 'Narrative.WorldSim.Threads', 3, created);
         continue;
       }
       if (parts[2] === 'Pressures') {
-        authorizeProjectedCollection(operation, parts, baseState.Narrative.WorldSim.Pressures, authorization.worldSimPressureIds, 'Narrative.WorldSim.Pressures', 3);
+        authorizeProjectedCollection(operation, parts, baseState.Narrative.WorldSim.Pressures, authorization.worldSimPressureIds, 'Narrative.WorldSim.Pressures', 3, created);
         continue;
       }
       deny('WorldSim archive/unknown field is not model-writable');

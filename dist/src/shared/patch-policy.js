@@ -30,7 +30,8 @@ function hasOwn(record, key) {
     return isRecord(record) && Object.prototype.hasOwnProperty.call(record, key);
 }
 function deny(message) { throw new Error('MODEL_PATCH_UNAUTHORIZED: ' + message); }
-function authorizeProjectedCollection(operation, parts, baseCollection, visibleIds, label, idIndex) {
+function createdKey(label, id) { return label + '\u0000' + id; }
+function authorizeProjectedCollection(operation, parts, baseCollection, visibleIds, label, idIndex, created) {
     const id = parts[idIndex];
     if (!id)
         deny(label + ' id missing');
@@ -40,8 +41,11 @@ function authorizeProjectedCollection(operation, parts, baseCollection, visibleI
             deny(label + ' entity omitted from frozen projection: ' + id);
         return;
     }
+    if (created.has(createdKey(label, id)))
+        return;
     if (operation.op !== 'add' || parts.length !== idIndex + 1)
         deny('new ' + label + ' must be one exact add at entity root: ' + id);
+    created.add(createdKey(label, id));
 }
 function numericNpcId(id) {
     const match = /^npc_(\d{4,})$/.exec(id);
@@ -87,6 +91,7 @@ export function assertModelPatchAuthorization(baseState, operations, authorizati
     const nextNpcOps = [];
     const currentTurn = Math.max(0, Math.trunc(Number(baseState.Narrative.Turn) || 0));
     let turnWriteCount = 0;
+    const created = new Set();
     for (const operation of operations) {
         const parts = pointerParts(operation.path);
         if (!parts.length)
@@ -110,14 +115,15 @@ export function assertModelPatchAuthorization(baseState, operations, authorizati
             if (!['Factions', 'Locations', 'Ruins', 'Events'].includes(section))
                 deny('unknown World_Calc section: ' + String(parts[1]));
             const collection = asRecord(baseState.World_Calc)[section];
-            authorizeProjectedCollection(operation, parts, collection, authorization.worldCalc[section], 'World_Calc/' + section, 2);
+            authorizeProjectedCollection(operation, parts, collection, authorization.worldCalc[section], 'World_Calc/' + section, 2, created);
             continue;
         }
         if (parts[0] === 'Familiar') {
             const familiarId = parts[1];
             const exists = hasOwn(baseState.Familiar, familiarId);
-            authorizeProjectedCollection(operation, parts, baseState.Familiar, authorization.familiarIds, 'Familiar', 1);
-            if (!exists) {
+            const followUp = !exists && created.has(createdKey('Familiar', familiarId));
+            authorizeProjectedCollection(operation, parts, baseState.Familiar, authorization.familiarIds, 'Familiar', 1, created);
+            if (!exists && !followUp) {
                 if (!hasOwn(baseState.Narrative.NPCs, familiarId))
                     deny('new Familiar must promote an existing Narrative.NPCs actor: ' + familiarId);
                 if (!authorization.npcIds.includes(familiarId))
@@ -159,19 +165,19 @@ export function assertModelPatchAuthorization(baseState, operations, authorizati
         if (parts[1] === 'NPCs') {
             const id = parts[2];
             const exists = hasOwn(baseState.Narrative.NPCs, id);
-            authorizeProjectedCollection(operation, parts, baseState.Narrative.NPCs, authorization.npcIds, 'Narrative.NPCs', 2);
+            authorizeProjectedCollection(operation, parts, baseState.Narrative.NPCs, authorization.npcIds, 'Narrative.NPCs', 2, created);
             if (!exists)
                 newNpcIds.push(id);
             continue;
         }
         if (parts[1] === 'Relationships') {
-            authorizeProjectedCollection(operation, parts, baseState.Narrative.Relationships, authorization.relationshipIds, 'Narrative.Relationships', 2);
+            authorizeProjectedCollection(operation, parts, baseState.Narrative.Relationships, authorization.relationshipIds, 'Narrative.Relationships', 2, created);
             continue;
         }
         if (parts[1] === 'GM_Notes') {
             if (parts[2] !== 'Active')
                 deny('only GM_Notes.Active is model-writable');
-            authorizeProjectedCollection(operation, parts, baseState.Narrative.GM_Notes.Active, authorization.gmNoteIds, 'Narrative.GM_Notes.Active', 3);
+            authorizeProjectedCollection(operation, parts, baseState.Narrative.GM_Notes.Active, authorization.gmNoteIds, 'Narrative.GM_Notes.Active', 3, created);
             continue;
         }
         if (parts[1] === 'Chekhov') {
@@ -180,18 +186,18 @@ export function assertModelPatchAuthorization(baseState, operations, authorizati
             if (parts[2] !== 'Active')
                 deny('Chekhov audit/archive fields are backend-owned');
             const legacyNarrative = baseState.Narrative;
-            authorizeProjectedCollection(operation, parts, asRecord(legacyNarrative.Chekhov).Active, authorization.chekhovIds, 'Narrative.Chekhov.Active', 3);
+            authorizeProjectedCollection(operation, parts, asRecord(legacyNarrative.Chekhov).Active, authorization.chekhovIds, 'Narrative.Chekhov.Active', 3, created);
             continue;
         }
         if (parts[1] === 'WorldSim') {
             if (parts[2] === 'LastShift' && parts.length === 3)
                 continue;
             if (parts[2] === 'Threads') {
-                authorizeProjectedCollection(operation, parts, baseState.Narrative.WorldSim.Threads, authorization.worldSimThreadIds, 'Narrative.WorldSim.Threads', 3);
+                authorizeProjectedCollection(operation, parts, baseState.Narrative.WorldSim.Threads, authorization.worldSimThreadIds, 'Narrative.WorldSim.Threads', 3, created);
                 continue;
             }
             if (parts[2] === 'Pressures') {
-                authorizeProjectedCollection(operation, parts, baseState.Narrative.WorldSim.Pressures, authorization.worldSimPressureIds, 'Narrative.WorldSim.Pressures', 3);
+                authorizeProjectedCollection(operation, parts, baseState.Narrative.WorldSim.Pressures, authorization.worldSimPressureIds, 'Narrative.WorldSim.Pressures', 3, created);
                 continue;
             }
             deny('WorldSim archive/unknown field is not model-writable');
