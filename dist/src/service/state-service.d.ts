@@ -109,7 +109,16 @@ export declare class StateService {
     startNewGame(scope: StateScope, payload: GameStartPayload, transcriptBoundary?: TranscriptBaseBoundary): Promise<MaterializedState>;
     importLegacyState(scope: StateScope, input: unknown, transcriptBoundary?: TranscriptBaseBoundary): Promise<MaterializedState>;
     exportPortableSnapshot(scope: StateScope, nodeId: string): Promise<PortableSnapshot>;
-    importPortableSnapshot(scope: StateScope, snapshot: PortableSnapshot, transcriptBoundary?: TranscriptBaseBoundary): Promise<MaterializedState>;
+    /**
+     * Seed a Lumiverse chat branch (CHAT_FORKED) from the source chat's state at
+     * the fork point. Unlike a portable-snapshot import, the copied transcript is
+     * the same story, so earlier messages stay in model history.
+     */
+    importChatFork(scope: StateScope, snapshot: PortableSnapshot, transcriptBoundary: TranscriptBaseBoundary | undefined, fork: {
+        sourceChatId: string;
+        forkedAtMessageId: string;
+    }): Promise<MaterializedState>;
+    importPortableSnapshot(scope: StateScope, snapshot: PortableSnapshot, transcriptBoundary?: TranscriptBaseBoundary, provenanceOverride?: Record<string, unknown>): Promise<MaterializedState>;
     /**
      * Verify a portable snapshot exactly as exported, then stage it as a new
      * current-chat checkpoint. Pre-current snapshots are upgraded deterministically
