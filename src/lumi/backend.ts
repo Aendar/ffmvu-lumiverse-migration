@@ -65,6 +65,16 @@ interface PatchFailureTelemetry {
   failurePath?: string;
 }
 
+/**
+ * The model never saw this attempt's frozen MODEL_STATE (the host skipped or
+ * timed out our interceptor), so any patch it wrote was authored blind. The
+ * prose is kept; the state stays on the frozen base and the next turn is open.
+ */
+const MODEL_STATE_NOT_INJECTED: PatchFailureTelemetry = {
+  failureClass: 'model_state_not_injected',
+  failureMessage: 'MODEL_STATE_NOT_INJECTED: the prompt for this generation did not receive the frozen MODEL_STATE; its state patch was not applied',
+};
+
 function classifyPatchFailure(error: unknown): PatchFailureTelemetry {
   const failureMessage = String(error);
   const pathMatch = failureMessage.match(/(?:Missing (?:replace|remove) path|path):\s*(\/[^\s]*)/i);
@@ -975,6 +985,18 @@ async function finalizeContinueModelCommit(payload: GenerationEndedPayload, pend
       await rt.anchors.put(currentAnchor);
     };
 
+    if (!pending.injectionMode) {
+      const failure = MODEL_STATE_NOT_INJECTED;
+      await writeContinueEvidence('failed_patch', null, pending.baseNodeId, {}, undefined, failure);
+      publish(userId, {
+        phase: 'failed_patch', chatId: payload.chatId, generationId: payload.generationId, messageId: saved.id,
+        variantId: pending.continuePreVariantId, generationType: 'continue',
+        error: failure.failureMessage, failureClass: failure.failureClass, failurePath: null,
+        stateMutationRejected: true, nextTurnAllowed: true,
+      });
+      return;
+    }
+
     let evidence: ReturnType<typeof resolveContinueJsonPatchEvidence>;
     try {
       evidence = resolveContinueJsonPatchEvidence(
@@ -1369,6 +1391,17 @@ async function finalizeModelCommit(payload: GenerationEndedPayload): Promise<voi
     const storedText = Array.isArray(saved.swipes) && saved.swipes[swipeId] !== undefined ? String(saved.swipes[swipeId]) : String(saved.content ?? '');
     const rawGeneration = payload.content !== undefined ? String(payload.content) : undefined;
     const rawGenerationHash = rawGeneration !== undefined ? await canonicalHash(rawGeneration) : undefined;
+
+    if (!pending.injectionMode) {
+      const failure = MODEL_STATE_NOT_INJECTED;
+      await writeEvidence(saved, variantId, swipeId, storedMessageTextHash, 'failed_patch', null, pending.baseNodeId, rawGenerationHash ? { rawGenerationHash } : {}, failure);
+      publish(userId, {
+        phase: 'failed_patch', chatId: payload.chatId, generationId: payload.generationId, messageId: saved.id, variantId,
+        error: failure.failureMessage, failureClass: failure.failureClass, failurePath: null,
+        stateMutationRejected: true, nextTurnAllowed: true,
+      });
+      return;
+    }
 
     let evidence: ReturnType<typeof resolveFinalJsonPatchEvidence>;
     try { evidence = resolveFinalJsonPatchEvidence(rawGeneration, storedText); }
@@ -1787,7 +1820,7 @@ async function reconcileSwipePayload(payload: SwipeEventPayload, callbackUserId?
   }
 }
 
-const contextHandler = async (context: import('./spindle-lite.js').ContextHandlerContext): Promise<import('./spindle-lite.js').ContextHandlerContext> => {
+const contextHandler = async (context: import('./spindle-lite.js').ContextHandlerContext, signal?: AbortSignal): Promise<import('./spindle-lite.js').ContextHandlerContext> => {
   traceInternal(context.userId, 'context_handler_enter', {
     chatId: context.chatId,
     generationType: context.generationType,
@@ -1810,7 +1843,17 @@ const contextHandler = async (context: import('./spindle-lite.js').ContextHandle
   }
   try {
     const early = earlyGenerations.peek(context.chatId);
+    if (signal?.aborted) return context;
     const prepared = await prepareGeneration(context, early?.targetMessageId);
+    if (prepared.ok && signal?.aborted) {
+      // The host already gave up on this handler (timeout or stop) and moved on
+      // without our freeze. Never leave a frozen attempt behind for a prompt we
+      // did not shape; finalization would otherwise commit its patch blindly.
+      const orphan = contexts.getForScope({ userId: context.userId, chatId: context.chatId });
+      if (orphan) contexts.release(orphan);
+      publish(context.userId, { phase: 'blocked', chatId: context.chatId, generationId: early?.generationId ?? null, reason: 'context_handler_aborted_by_host' });
+      return context;
+    }
     if (!prepared.ok) {
       publish(context.userId, { phase: 'blocked', chatId: context.chatId, generationId: early?.generationId ?? null, reason: prepared.reason });
       return { ...context, cancelGeneration: true };
@@ -1857,7 +1900,16 @@ function injectNoPatchProbe(messages: import('./spindle-lite.js').LumiLlmMessage
 }
 
 const interceptorHandler = async (messages: import('./spindle-lite.js').LumiLlmMessage[], context: import('./spindle-lite.js').InterceptorContext) => {
+  if (context.isDryRun === true) return messages;
   const pending = contexts.getForChat(context.chatId);
+  if (pending && context.generationId && pending.generationId && context.generationId !== pending.generationId) {
+    traceInternal(pending.scope.userId, 'interceptor_generation_mismatch', {
+      chatId: context.chatId,
+      interceptorGenerationId: context.generationId,
+      pendingGenerationId: pending.generationId,
+    });
+    return messages;
+  }
   if (!pending) {
     const scope = knownScopeByChat.get(context.chatId);
     if (scope) traceInternal(scope.userId, 'interceptor_without_pending_context', {
@@ -1910,14 +1962,14 @@ function tryRegisterContext(): void {
     spindle.log.error('[FFMVU] preAssemblyGenerationContext contract >=1 is required; context bridge stays inert.');
     return;
   }
-  spindle.registerContextHandler(contextHandler, 20, { timeoutMs: 10_000 });
+  spindle.registerContextHandler(contextHandler, 20, { timeoutMs: 30_000, required: true });
   contextRegistered = true;
   spindle.log.info('[FFMVU] Context Handler registered.');
 }
 
 function tryRegisterInterceptor(): void {
   if (interceptorRegistered || !spindle.permissions.has('interceptor')) return;
-  spindle.registerInterceptor(interceptorHandler, 90);
+  spindle.registerInterceptor(interceptorHandler, 90, { required: true });
   interceptorRegistered = true;
   spindle.log.info('[FFMVU] Prompt interceptor registered.');
 }
