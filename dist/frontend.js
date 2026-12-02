@@ -460,7 +460,13 @@ function veShowEdit(root, path, value, options) {
     dialog.modal.appendChild(field);
     veModalActions(dialog.modal, dialog.close, 'Save', () => {
         try {
-            options.onIntent({ type: 'variable.set', path, value: read() });
+            const next = read();
+            // Saving an unchanged value is a no-op, not an error.
+            if (Object.is(next, value) || (value === null && next === '')) {
+                dialog.close();
+                return;
+            }
+            options.onIntent({ type: 'variable.set', path, value: next });
             dialog.close();
         }
         catch (error) {
@@ -622,6 +628,7 @@ function veRenderEntry(root, key, value, path, parentIsArray, depth, query, opti
     }
     const details = document.createElement('details');
     details.className = 've-node';
+    details.dataset.uiKey = 've:' + JSON.stringify(path);
     details.open = Boolean(query) || depth < 1;
     const summary = document.createElement('summary');
     const keyElement = document.createElement('span');
@@ -2263,6 +2270,7 @@ function renderFfState(shadow, state) {
             }
             const details = document.createElement('details');
             details.className = 'ffsm-node';
+            details.dataset.uiKey = 'ff:' + JSON.stringify(itemPath);
             details.open = depth < 1;
             const summary = document.createElement('summary');
             summary.textContent = key;
@@ -2280,6 +2288,7 @@ function renderFfState(shadow, state) {
     const section = (title, value, open, path = []) => {
         const details = document.createElement('details');
         details.className = 'ffsm-top';
+        details.dataset.uiKey = 'ffs:' + title;
         details.open = open;
         const summary = document.createElement('summary');
         summary.textContent = title;
@@ -3857,7 +3866,74 @@ export function setup(ctx) {
         overlay.appendChild(panel);
         return overlay;
     }
+    // The StatusMenu is rebuilt from scratch on every state refresh. Remember
+    // what the user had expanded/collapsed and where each tab was scrolled, so a
+    // save or a background refresh never throws them back to the top.
+    const viewMemory = {
+        open: new Map(),
+        listHidden: new Map(),
+        scroll: new Map(),
+    };
+    function legacyShadow() {
+        return app.querySelector('.ffsm-legacy-host')?.shadowRoot ?? null;
+    }
+    function captureView() {
+        const shadow = legacyShadow();
+        if (!shadow)
+            return;
+        shadow.querySelectorAll('details[data-ui-key]').forEach(details => {
+            const key = details.dataset.uiKey;
+            // Search force-opens matches; never let that leak into remembered state.
+            if (key.startsWith('ve:') && variablesSearch.trim())
+                return;
+            viewMemory.open.set(key, details.open);
+        });
+        shadow.querySelectorAll('.list-collapse-header').forEach((header, index) => {
+            const body = header.nextElementSibling;
+            if (body)
+                viewMemory.listHidden.set(String(index), body.style.display === 'none');
+        });
+        shadow.querySelectorAll('.tab-content[id]').forEach(tab => {
+            viewMemory.scroll.set(tab.id, tab.scrollTop);
+        });
+    }
+    function restoreView() {
+        const shadow = legacyShadow();
+        if (!shadow)
+            return;
+        shadow.querySelectorAll('details[data-ui-key]').forEach(details => {
+            const key = details.dataset.uiKey;
+            if (key.startsWith('ve:') && variablesSearch.trim())
+                return;
+            const remembered = viewMemory.open.get(key);
+            if (remembered !== undefined)
+                details.open = remembered;
+        });
+        shadow.querySelectorAll('.list-collapse-header').forEach((header, index) => {
+            const hidden = viewMemory.listHidden.get(String(index));
+            const body = header.nextElementSibling;
+            if (hidden === undefined || !body)
+                return;
+            body.style.display = hidden ? 'none' : '';
+            const arrow = header.querySelector('.list-collapse-arrow');
+            if (arrow)
+                arrow.textContent = hidden ? '▶' : '▼';
+        });
+        const applyScroll = () => shadow.querySelectorAll('.tab-content[id]').forEach(tab => {
+            const top = viewMemory.scroll.get(tab.id);
+            if (top)
+                tab.scrollTop = top;
+        });
+        applyScroll();
+        requestAnimationFrame(applyScroll);
+    }
+    function resetViewMemory() {
+        viewMemory.open.clear();
+        viewMemory.listHidden.clear();
+        viewMemory.scroll.clear();
+    }
     function render() {
+        captureView();
         app.replaceChildren();
         const frame = make('div', 'ffsm-panel-frame');
         const content = make('div', 'ffsm-panel-content');
@@ -3901,6 +3977,7 @@ export function setup(ctx) {
             app.appendChild(renderDiagnosticOverlay());
         applyPanelHeight();
         syncPanelVisibility();
+        restoreView();
     }
     const backendUnsub = ctx.onBackendMessage((payload) => {
         if (payload?.type === 'ffmvu_status') {
@@ -4117,6 +4194,7 @@ export function setup(ctx) {
         if (next === activeChatId)
             return;
         activeChatId = next;
+        resetViewMemory();
         snapshot = null;
         stateRequestInFlight = false;
         busy = false;

@@ -1477,7 +1477,70 @@ export function setup(ctx: SpindleFrontendContextLite) {
     return overlay;
   }
 
+  // The StatusMenu is rebuilt from scratch on every state refresh. Remember
+  // what the user had expanded/collapsed and where each tab was scrolled, so a
+  // save or a background refresh never throws them back to the top.
+  const viewMemory = {
+    open: new Map<string, boolean>(),
+    listHidden: new Map<string, boolean>(),
+    scroll: new Map<string, number>(),
+  };
+
+  function legacyShadow(): ShadowRoot | null {
+    return (app.querySelector('.ffsm-legacy-host') as HTMLElement | null)?.shadowRoot ?? null;
+  }
+
+  function captureView(): void {
+    const shadow = legacyShadow();
+    if (!shadow) return;
+    shadow.querySelectorAll<HTMLDetailsElement>('details[data-ui-key]').forEach(details => {
+      const key = details.dataset.uiKey!;
+      // Search force-opens matches; never let that leak into remembered state.
+      if (key.startsWith('ve:') && variablesSearch.trim()) return;
+      viewMemory.open.set(key, details.open);
+    });
+    shadow.querySelectorAll<HTMLElement>('.list-collapse-header').forEach((header, index) => {
+      const body = header.nextElementSibling as HTMLElement | null;
+      if (body) viewMemory.listHidden.set(String(index), body.style.display === 'none');
+    });
+    shadow.querySelectorAll<HTMLElement>('.tab-content[id]').forEach(tab => {
+      viewMemory.scroll.set(tab.id, tab.scrollTop);
+    });
+  }
+
+  function restoreView(): void {
+    const shadow = legacyShadow();
+    if (!shadow) return;
+    shadow.querySelectorAll<HTMLDetailsElement>('details[data-ui-key]').forEach(details => {
+      const key = details.dataset.uiKey!;
+      if (key.startsWith('ve:') && variablesSearch.trim()) return;
+      const remembered = viewMemory.open.get(key);
+      if (remembered !== undefined) details.open = remembered;
+    });
+    shadow.querySelectorAll<HTMLElement>('.list-collapse-header').forEach((header, index) => {
+      const hidden = viewMemory.listHidden.get(String(index));
+      const body = header.nextElementSibling as HTMLElement | null;
+      if (hidden === undefined || !body) return;
+      body.style.display = hidden ? 'none' : '';
+      const arrow = header.querySelector<HTMLElement>('.list-collapse-arrow');
+      if (arrow) arrow.textContent = hidden ? '▶' : '▼';
+    });
+    const applyScroll = () => shadow.querySelectorAll<HTMLElement>('.tab-content[id]').forEach(tab => {
+      const top = viewMemory.scroll.get(tab.id);
+      if (top) tab.scrollTop = top;
+    });
+    applyScroll();
+    requestAnimationFrame(applyScroll);
+  }
+
+  function resetViewMemory(): void {
+    viewMemory.open.clear();
+    viewMemory.listHidden.clear();
+    viewMemory.scroll.clear();
+  }
+
     function render(): void {
+    captureView();
     app.replaceChildren();
     const frame = make('div', 'ffsm-panel-frame');
     const content = make('div', 'ffsm-panel-content');
@@ -1520,6 +1583,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
     if (diagnosticsOpen) app.appendChild(renderDiagnosticOverlay());
     applyPanelHeight();
     syncPanelVisibility();
+    restoreView();
   }
 
   const backendUnsub = ctx.onBackendMessage((payload: any) => {
@@ -1718,6 +1782,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
   function applyActiveChat(next: string | null): void {
     if (next === activeChatId) return;
     activeChatId = next;
+    resetViewMemory();
     snapshot = null;
     stateRequestInFlight = false;
     busy = false;

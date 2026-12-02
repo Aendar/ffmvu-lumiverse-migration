@@ -1518,7 +1518,7 @@ function renderFfState(shadow: ShadowRoot, state: FFMVUState): void {
         }
         row.append(keyElement, valueElement); container.appendChild(row); continue;
       }
-      const details = document.createElement('details'); details.className = 'ffsm-node'; details.open = depth < 1;
+      const details = document.createElement('details'); details.className = 'ffsm-node'; details.dataset.uiKey = 'ff:' + JSON.stringify(itemPath); details.open = depth < 1;
       const summary = document.createElement('summary'); summary.textContent = key;
       const counter = document.createElement('span'); counter.className = 'ffsm-count'; counter.textContent = String(count(item, itemPath)); summary.appendChild(counter);
       const body = document.createElement('div'); body.className = 'ffsm-body'; rows(body, item, depth + 1, itemPath);
@@ -1527,7 +1527,7 @@ function renderFfState(shadow: ShadowRoot, state: FFMVUState): void {
   };
 
   const section = (title: string, value: unknown, open: boolean, path: readonly string[] = []) => {
-    const details = document.createElement('details'); details.className = 'ffsm-top'; details.open = open;
+    const details = document.createElement('details'); details.className = 'ffsm-top'; details.dataset.uiKey = 'ffs:' + title; details.open = open;
     const summary = document.createElement('summary'); summary.textContent = title;
     const counter = document.createElement('span'); counter.className = 'ffsm-count'; counter.textContent = String(count(value, path)); summary.appendChild(counter);
     const body = document.createElement('div'); body.className = 'ffsm-body'; rows(body, value, 0, path);
