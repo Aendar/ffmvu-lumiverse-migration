@@ -218,7 +218,13 @@ function veShowEdit(root, path, value, options) {
     dialog.modal.appendChild(field);
     veModalActions(dialog.modal, dialog.close, 'Save', () => {
         try {
-            options.onIntent({ type: 'variable.set', path, value: read() });
+            const next = read();
+            // Saving an unchanged value is a no-op, not an error.
+            if (Object.is(next, value) || (value === null && next === '')) {
+                dialog.close();
+                return;
+            }
+            options.onIntent({ type: 'variable.set', path, value: next });
             dialog.close();
         }
         catch (error) {
@@ -380,6 +386,7 @@ function veRenderEntry(root, key, value, path, parentIsArray, depth, query, opti
     }
     const details = document.createElement('details');
     details.className = 've-node';
+    details.dataset.uiKey = 've:' + JSON.stringify(path);
     details.open = Boolean(query) || depth < 1;
     const summary = document.createElement('summary');
     const keyElement = document.createElement('span');

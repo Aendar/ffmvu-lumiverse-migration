@@ -1551,6 +1551,7 @@ function renderFfState(shadow, state) {
             }
             const details = document.createElement('details');
             details.className = 'ffsm-node';
+            details.dataset.uiKey = 'ff:' + JSON.stringify(itemPath);
             details.open = depth < 1;
             const summary = document.createElement('summary');
             summary.textContent = key;
@@ -1568,6 +1569,7 @@ function renderFfState(shadow, state) {
     const section = (title, value, open, path = []) => {
         const details = document.createElement('details');
         details.className = 'ffsm-top';
+        details.dataset.uiKey = 'ffs:' + title;
         details.open = open;
         const summary = document.createElement('summary');
         summary.textContent = title;

@@ -1383,7 +1383,74 @@ export function setup(ctx) {
         overlay.appendChild(panel);
         return overlay;
     }
+    // The StatusMenu is rebuilt from scratch on every state refresh. Remember
+    // what the user had expanded/collapsed and where each tab was scrolled, so a
+    // save or a background refresh never throws them back to the top.
+    const viewMemory = {
+        open: new Map(),
+        listHidden: new Map(),
+        scroll: new Map(),
+    };
+    function legacyShadow() {
+        return app.querySelector('.ffsm-legacy-host')?.shadowRoot ?? null;
+    }
+    function captureView() {
+        const shadow = legacyShadow();
+        if (!shadow)
+            return;
+        shadow.querySelectorAll('details[data-ui-key]').forEach(details => {
+            const key = details.dataset.uiKey;
+            // Search force-opens matches; never let that leak into remembered state.
+            if (key.startsWith('ve:') && variablesSearch.trim())
+                return;
+            viewMemory.open.set(key, details.open);
+        });
+        shadow.querySelectorAll('.list-collapse-header').forEach((header, index) => {
+            const body = header.nextElementSibling;
+            if (body)
+                viewMemory.listHidden.set(String(index), body.style.display === 'none');
+        });
+        shadow.querySelectorAll('.tab-content[id]').forEach(tab => {
+            viewMemory.scroll.set(tab.id, tab.scrollTop);
+        });
+    }
+    function restoreView() {
+        const shadow = legacyShadow();
+        if (!shadow)
+            return;
+        shadow.querySelectorAll('details[data-ui-key]').forEach(details => {
+            const key = details.dataset.uiKey;
+            if (key.startsWith('ve:') && variablesSearch.trim())
+                return;
+            const remembered = viewMemory.open.get(key);
+            if (remembered !== undefined)
+                details.open = remembered;
+        });
+        shadow.querySelectorAll('.list-collapse-header').forEach((header, index) => {
+            const hidden = viewMemory.listHidden.get(String(index));
+            const body = header.nextElementSibling;
+            if (hidden === undefined || !body)
+                return;
+            body.style.display = hidden ? 'none' : '';
+            const arrow = header.querySelector('.list-collapse-arrow');
+            if (arrow)
+                arrow.textContent = hidden ? '▶' : '▼';
+        });
+        const applyScroll = () => shadow.querySelectorAll('.tab-content[id]').forEach(tab => {
+            const top = viewMemory.scroll.get(tab.id);
+            if (top)
+                tab.scrollTop = top;
+        });
+        applyScroll();
+        requestAnimationFrame(applyScroll);
+    }
+    function resetViewMemory() {
+        viewMemory.open.clear();
+        viewMemory.listHidden.clear();
+        viewMemory.scroll.clear();
+    }
     function render() {
+        captureView();
         app.replaceChildren();
         const frame = make('div', 'ffsm-panel-frame');
         const content = make('div', 'ffsm-panel-content');
@@ -1427,6 +1494,7 @@ export function setup(ctx) {
             app.appendChild(renderDiagnosticOverlay());
         applyPanelHeight();
         syncPanelVisibility();
+        restoreView();
     }
     const backendUnsub = ctx.onBackendMessage((payload) => {
         if (payload?.type === 'ffmvu_status') {
@@ -1643,6 +1711,7 @@ export function setup(ctx) {
         if (next === activeChatId)
             return;
         activeChatId = next;
+        resetViewMemory();
         snapshot = null;
         stateRequestInFlight = false;
         busy = false;
