@@ -92,7 +92,7 @@ function main() {
         { role: 'system', content: 'preset' },
         {
             role: 'assistant',
-            content: '<gametxt>Visible prose stays exact.</gametxt>\\n<UpdateVariable><UpdateAnalysis>State updated.</UpdateAnalysis><JSONPatch>[{"op":"replace","path":"/Narrative/Turn","value":99}]</JSONPatch></UpdateVariable>',
+            content: '<gametxt>Visible prose stays exact.</gametxt>\n<UpdateVariable><UpdateAnalysis>State updated.</UpdateAnalysis><JSONPatch>[{"op":"replace","path":"/Narrative/Turn","value":99}]</JSONPatch></UpdateVariable>',
             __isChatHistory: true,
             sourceMessageId: 'failed-assistant',
         },
@@ -100,7 +100,7 @@ function main() {
         { role: 'assistant', content: '<UpdateVariable>not history authority</UpdateVariable>', sourceMessageId: 'live-non-history' },
     ];
     const sanitizedHistory = stripHistoricalStateBlocks(statefulHistory);
-    assert(sanitizedHistory[1]?.content === '<gametxt>Visible prose stays exact.</gametxt>\\n', 'historical assistant machine state is removed without rewriting visible prose bytes');
+    assert(sanitizedHistory[1]?.content === '<gametxt>Visible prose stays exact.</gametxt>\n', 'historical assistant machine state is removed without rewriting visible prose bytes');
     assert(!String(sanitizedHistory[1]?.content).includes('JSONPatch') &&
         sanitizedHistory[2]?.content === statefulHistory[2]?.content &&
         sanitizedHistory[3]?.content === statefulHistory[3]?.content, 'sanitizer removes only historical assistant state blocks and leaves user/live messages untouched');
