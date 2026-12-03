@@ -3,6 +3,8 @@ import type { GuiIntent } from '../shared/domain/gui-intents.js';
 export type LegacyStatusTab = 'overview' | 'attributes' | 'familiars' | 'wardrobe' | 'equipment' | 'items' | 'others' | 'ffstate' | 'variables';
 export interface LegacyStatusViewOptions {
     state: FFMVUState;
+    /** Scopes browser-local images to this chat. */
+    chatId?: string | null;
     activeTab: LegacyStatusTab;
     selectedOwnerId: string;
     mutationDisabled: boolean;

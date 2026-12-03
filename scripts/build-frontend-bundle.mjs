@@ -6,6 +6,7 @@ const parts = [
   'dist/src/shared/domain/tuple-paths.js',
   'dist/src/lumi/statusmenu-model.js',
   'dist/src/lumi/statusmenu-legacy-template.js',
+  'dist/src/lumi/overlay-layer.js',
   'dist/src/lumi/variables-editor.js',
   'dist/src/lumi/statusmenu-legacy-view.js',
   'dist/src/lumi/frontend.js',
@@ -22,6 +23,7 @@ function stripKnownImports(_path, text) {
     '../shared/domain/tuple-paths.js',
     './statusmenu-model.js',
     './statusmenu-legacy-template.js',
+    './overlay-layer.js',
     './variables-editor.js',
     './statusmenu-legacy-view.js',
   ]);

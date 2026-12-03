@@ -1,3 +1,4 @@
+import { layerOf, presentOverlay } from './overlay-layer.js';
 import type { GuiIntent, GuiPath } from '../shared/domain/gui-intents.js';
 import { isGuiVariableCoupledDomainPath, isGuiVariableDynamicCollectionPath } from '../shared/domain/gui-variable-policy.js';
 import type { FFMVUState, JsonValue, MutableRecord } from '../shared/state-schema.js';
@@ -39,7 +40,7 @@ export const VARIABLES_EDITOR_CSS = `
   .ve-value{min-width:0;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:pre-wrap;word-break:break-word;max-height:4.8em;overflow-y:auto;}
   .ve-type{font-size:.68em;color:var(--text-secondary);opacity:.72;margin-left:5px;}
   .ve-empty{padding:16px;text-align:center;color:var(--text-secondary);}
-  .ve-modal-overlay{position:absolute;inset:0;z-index:60000;background:rgba(0,0,0,.76);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;backdrop-filter:blur(2px);}
+  .ve-modal-overlay{position:absolute;inset:0;font-size:13.6px;z-index:60000;background:rgba(0,0,0,.76);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;backdrop-filter:blur(2px);}
   .ve-modal{width:min(520px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;background:#001f3f;border:1px solid var(--accent-primary);border-radius:7px;padding:14px;color:var(--text-primary);box-shadow:0 16px 48px rgba(0,0,0,.48);}
   .ve-modal-title{font-weight:700;color:var(--accent-primary);font-size:1.05em;margin-bottom:10px;padding-bottom:7px;border-bottom:1px solid var(--border-color);}
   .ve-field{display:flex;flex-direction:column;gap:5px;margin:9px 0;}
@@ -146,7 +147,8 @@ function veButton(label: string, className = ''): HTMLButtonElement {
 }
 
 function veModalBase(root: ShadowRoot, title: string): { overlay: HTMLElement; modal: HTMLElement; close(): void } {
-  root.getElementById('ve-modal-overlay')?.remove();
+  const previous = root.getElementById('ve-modal-overlay');
+  (previous && layerOf(previous) ? layerOf(previous)! : previous)?.remove();
   const overlay = document.createElement('div');
   overlay.id = 've-modal-overlay';
   overlay.className = 've-modal-overlay';
@@ -157,11 +159,27 @@ function veModalBase(root: ShadowRoot, title: string): { overlay: HTMLElement; m
   heading.textContent = title;
   modal.appendChild(heading);
   overlay.appendChild(modal);
-  const close = () => overlay.remove();
+  const close = presentOverlay(root, overlay);
   overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
-  const modalLayer = root.querySelector<HTMLElement>('.status-body');
-  (modalLayer ?? root).appendChild(overlay);
   return { overlay, modal, close };
+}
+
+/** Focus the first field; Enter saves single-line fields, Ctrl/⌘+Enter saves anywhere. */
+function veWireKeyboard(modal: HTMLElement, onSave: () => void): void {
+  modal.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    const target = event.target as HTMLElement | null;
+    const multiline = target instanceof HTMLTextAreaElement;
+    if (multiline && !(event.ctrlKey || event.metaKey)) return;
+    if (target instanceof HTMLButtonElement) return;
+    event.preventDefault();
+    onSave();
+  });
+  queueMicrotask(() => {
+    const field = modal.querySelector<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>('input, textarea, select');
+    field?.focus();
+    if (field instanceof HTMLInputElement && field.type === 'text') field.select();
+  });
 }
 
 function veModalActions(modal: HTMLElement, close: () => void, saveLabel: string, onSave: () => void): void {
@@ -174,6 +192,7 @@ function veModalActions(modal: HTMLElement, close: () => void, saveLabel: string
   save.addEventListener('click', onSave);
   actions.append(cancel, save);
   modal.appendChild(actions);
+  veWireKeyboard(modal, onSave);
 }
 
 function veShowEdit(

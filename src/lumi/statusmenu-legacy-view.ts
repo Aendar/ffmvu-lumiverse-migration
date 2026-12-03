@@ -3,6 +3,7 @@ import type { GuiImageRef, GuiIntent, GuiOwnerRef } from '../shared/domain/gui-i
 import { asRecord, isRecord } from '../shared/domain/value-utils.js';
 import { statusItems, statusLegacyDeletePath, statusNumber, statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
 import { LEGACY_STATUS_BODY_HTML, LEGACY_STATUS_CSS } from './statusmenu-legacy-template.js';
+import { closeLayer, layerOf, openLayer, presentOverlay } from './overlay-layer.js';
 import { isStatePathHiddenFromUi, renderVariablesEditor, VARIABLES_EDITOR_CSS } from './variables-editor.js';
 
 export type LegacyStatusTab =
@@ -18,6 +19,8 @@ export type LegacyStatusTab =
 
 export interface LegacyStatusViewOptions {
   state: FFMVUState;
+  /** Scopes browser-local images to this chat. */
+  chatId?: string | null;
   activeTab: LegacyStatusTab;
   selectedOwnerId: string;
   mutationDisabled: boolean;
@@ -102,18 +105,38 @@ function imageStateValue(state: FFMVUState, target: GuiImageRef): string {
   return isRecord(familiar) ? statusText(familiar.Image, '') : '';
 }
 
+/**
+ * Browser-local images are scoped to the chat they were uploaded in. Older
+ * builds stored them under one global key per slot, so an avatar uploaded in
+ * one campaign showed up in every chat; such a legacy entry is adopted by the
+ * first chat that reads it and removed from the global slot.
+ */
+let localImageScope = '';
+function localImageKey(path: string): string {
+  return LOCAL_IMAGE_PREFIX + (localImageScope ? 'chat:' + localImageScope + ':' : '') + path;
+}
+
 function readLocalImage(path: string): string {
-  try { return window.localStorage.getItem(LOCAL_IMAGE_PREFIX + path) || ''; }
-  catch { return ''; }
+  try {
+    const scoped = window.localStorage.getItem(localImageKey(path));
+    if (scoped || !localImageScope) return scoped || '';
+    const legacy = window.localStorage.getItem(LOCAL_IMAGE_PREFIX + path);
+    if (!legacy) return '';
+    try {
+      window.localStorage.setItem(localImageKey(path), legacy);
+      window.localStorage.removeItem(LOCAL_IMAGE_PREFIX + path);
+    } catch {}
+    return legacy;
+  } catch { return ''; }
 }
 
 function writeLocalImage(path: string, value: string): void {
-  try { window.localStorage.setItem(LOCAL_IMAGE_PREFIX + path, value); }
+  try { window.localStorage.setItem(localImageKey(path), value); }
   catch { throw new Error('LOCAL_IMAGE_STORAGE_FAILED'); }
 }
 
 function clearLocalImage(path: string): void {
-  try { window.localStorage.removeItem(LOCAL_IMAGE_PREFIX + path); } catch {}
+  try { window.localStorage.removeItem(localImageKey(path)); } catch {}
 }
 
 function imageTargetForButton(button: HTMLElement): GuiImageRef | null {
@@ -276,6 +299,12 @@ const STATUS_LAYOUT_CSS = `
   }
 `;
 
+function hideDetailModal(modal: HTMLElement | null): void {
+  if (!modal) return;
+  modal.style.display = 'none';
+  closeLayer(modal);
+}
+
 function shadowCss(): string {
   return LEGACY_STATUS_CSS
     .replace(/:root\s*\{/g, ':host {')
@@ -287,6 +316,9 @@ function shadowCss(): string {
     + '.tab-content{min-height:0;}'
     + '.prop-val,.ff25-value,.entry-title,.detail-val{color:var(--text-primary)!important;}'
     + 'button,input,textarea,select{font-family:inherit;}'
+    + 'dialog.ffsm-layer{position:fixed;inset:0;width:100vw;height:100dvh;max-width:none;max-height:none;margin:0;padding:0;border:0;background:transparent;color:inherit;overflow:hidden;}'
+    + 'dialog.ffsm-layer::backdrop{background:transparent;}'
+    + 'dialog.ffsm-layer>#detail-modal,dialog.ffsm-layer>.img-popup-overlay{position:absolute!important;inset:0!important;}'
     + '.ve-snapshot-layout{display:flex;flex-direction:column;gap:8px;height:100%;min-height:0;}'
     + '.ve-snapshot-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 0 auto;padding:2px 0 0;}'
     + '.ve-snapshot-note{flex:1;min-width:0;color:var(--text-secondary);font-size:.76em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'
@@ -446,8 +478,8 @@ function showImage(root: ShadowRoot, src: string): void {
   image.className = 'img-popup-content';
   image.src = src;
   overlay.appendChild(image);
-  overlay.addEventListener('click', () => overlay.remove());
-  root.appendChild(overlay);
+  const dismiss = presentOverlay(root, overlay);
+  overlay.addEventListener('click', dismiss);
 }
 
 function formatDetail(container: HTMLElement, value: unknown, depth = 0): void {
@@ -554,7 +586,7 @@ function showDetail(root: ShadowRoot, title: string, value: unknown, edit?: Edit
           if (field) fields[field] = legacyEditValue(input.value);
         });
         edit.onSave(fields);
-        modal.style.display = 'none';
+        hideDetailModal(modal);
       });
       editActions.append(cancel, save);
       body.appendChild(editActions);
@@ -565,6 +597,7 @@ function showDetail(root: ShadowRoot, title: string, value: unknown, edit?: Edit
 
   renderReadOnly();
   modal.style.display = 'flex';
+  openLayer(modal, () => hideDetailModal(modal));
 }
 
 function showEquipTarget(
@@ -574,8 +607,14 @@ function showEquipTarget(
   itemKey: string,
   onIntent: (intent: GuiIntent) => void,
 ): void {
+  const owners = statusOwners(state);
+  if (owners.length === 1) {
+    // Nobody else can wear it; skip the picker.
+    onIntent({ type: 'equipment.equip', sourceOwner, targetOwner: owners[0].ref, itemKey });
+    return;
+  }
   const existing = root.getElementById('ffmvu-equip-overlay');
-  existing?.remove();
+  (existing && layerOf(existing) ? layerOf(existing)! : existing)?.remove();
   const overlay = document.createElement('div');
   overlay.id = 'ffmvu-equip-overlay';
   overlay.style.cssText = 'position:fixed;inset:0;width:100vw;height:100dvh;background:rgba(0,0,0,.85);z-index:50000;display:flex;justify-content:center;align-items:center;overflow:auto;padding:12px;box-sizing:border-box;backdrop-filter:blur(2px);';
@@ -586,12 +625,11 @@ function showEquipTarget(
   title.style.cssText = 'margin-top:0;color:#00e5ff;margin-bottom:15px;border-bottom:1px solid rgba(0,229,255,.3);padding-bottom:10px;';
   const list = document.createElement('div');
   list.style.cssText = 'display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;margin-bottom:15px;';
-  for (const owner of statusOwners(state)) {
+  for (const owner of owners) {
     const button = document.createElement('button');
     button.textContent = owner.ref.kind === 'player' ? 'Main Character' : owner.label + ' (Familiar)';
     button.style.cssText = 'padding:12px;background:rgba(0,229,255,.1);border:1px solid rgba(0,229,255,.3);color:#e0f7fa;border-radius:4px;cursor:pointer;text-align:left;font-size:1em;';
     button.addEventListener('click', () => {
-      overlay.remove();
       onIntent({ type: 'equipment.equip', sourceOwner, targetOwner: owner.ref, itemKey });
     });
     list.appendChild(button);
@@ -599,11 +637,12 @@ function showEquipTarget(
   const cancel = document.createElement('button');
   cancel.textContent = 'Cancel';
   cancel.style.cssText = 'width:100%;padding:10px;background:rgba(255,100,100,.1);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;border-radius:4px;cursor:pointer;font-weight:bold;';
-  cancel.addEventListener('click', () => overlay.remove());
-  overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
   content.append(title, list, cancel);
   overlay.appendChild(content);
-  root.appendChild(overlay);
+  const dismiss = presentOverlay(root, overlay);
+  cancel.addEventListener('click', dismiss);
+  overlay.addEventListener('click', event => { if (event.target === overlay) dismiss(); });
+  list.querySelectorAll('button').forEach(button => button.addEventListener('click', dismiss));
 }
 
 function openImageEditor(
@@ -613,9 +652,8 @@ function openImageEditor(
   onIntent: (intent: GuiIntent) => void,
   mutationDisabled: boolean,
 ): void {
-  root.getElementById('ffmvu-image-edit-overlay')?.remove();
-  const host = root.querySelector<HTMLElement>('.status-body');
-  if (!host) return;
+  const previous = root.getElementById('ffmvu-image-edit-overlay');
+  (previous && layerOf(previous) ? layerOf(previous)! : previous)?.remove();
   const overlay = document.createElement('div');
   overlay.id = 'ffmvu-image-edit-overlay';
   overlay.style.cssText = 'position:absolute;inset:0;z-index:60000;display:flex;justify-content:center;align-items:center;background:rgba(0,0,0,.85);padding:12px;box-sizing:border-box;backdrop-filter:blur(2px);';
@@ -649,17 +687,22 @@ function openImageEditor(
   close.textContent = 'Cancel';
   close.style.cssText = 'margin-top:14px;width:100%;padding:9px;background:rgba(255,100,100,.08);border:1px solid rgba(255,100,100,.35);color:#ff9b9b;border-radius:4px;cursor:pointer;';
 
+  const error = document.createElement('div');
+  error.style.cssText = 'display:none;margin-top:8px;padding:7px 9px;border-radius:4px;background:rgba(255,90,90,.12);border:1px solid rgba(255,110,110,.4);color:#ffc4c4;font-size:.85em;';
+  const showError = (text: string) => { error.textContent = text; error.style.display = 'block'; };
+  let dismiss = () => overlay.remove();
   const finishUrl = () => {
     const value = urlInput.value.trim();
-    if (!value) return;
+    if (!value) { showError('Вставь ссылку на картинку.'); return; }
     if (!/^https?:\/\//i.test(value)) {
-      window.alert('Image URL must start with http:// or https://');
+      showError('Ссылка должна начинаться с http:// или https://');
       return;
     }
     clearLocalImage(path);
     onIntent({ type: 'image.set', target, value });
-    overlay.remove();
+    dismiss();
   };
+  urlInput.addEventListener('input', () => { error.style.display = 'none'; });
   save.addEventListener('click', finishUrl);
   urlInput.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); finishUrl(); } });
   browse.addEventListener('click', () => {
@@ -683,20 +726,23 @@ function openImageEditor(
           const placeholder = image.closest('.img-wrapper')?.querySelector<HTMLElement>('.ff25-avatar-placeholder');
           if (placeholder) placeholder.style.display = 'none';
         }
-        overlay.remove();
-      } catch (error) {
-        window.alert('Failed to process image: ' + String(error));
+        dismiss();
+      } catch (failure) {
+        showError(String(failure).includes('LOCAL_IMAGE_STORAGE_FAILED')
+          ? 'Не хватило места в хранилище браузера. Используй ссылку или удали старые локальные картинки.'
+          : 'Не удалось обработать картинку: ' + String(failure));
         browse.textContent = '📂 Browse Local File';
         browse.removeAttribute('disabled');
       }
     });
     input.click();
   });
-  close.addEventListener('click', () => overlay.remove());
-  overlay.addEventListener('click', event => { if (event.target === overlay) overlay.remove(); });
-  content.append(title, urlInput, save, divider, browse, hint, close);
+  content.append(title, urlInput, error, save, divider, browse, hint, close);
   overlay.appendChild(content);
-  host.appendChild(overlay);
+  overlay.style.position = 'absolute';
+  dismiss = presentOverlay(root, overlay);
+  close.addEventListener('click', () => dismiss());
+  overlay.addEventListener('click', event => { if (event.target === overlay) dismiss(); });
   urlInput.focus();
 }
 
@@ -1677,6 +1723,7 @@ function selectInitialTab(shadow: ShadowRoot, options: LegacyStatusViewOptions):
 }
 
 export function renderLegacyStatusMenu(options: LegacyStatusViewOptions): HTMLElement {
+  localImageScope = String(options.chatId ?? '');
   const host = document.createElement('div');
   host.className = 'ffsm-legacy-host';
   host.style.cssText = 'display:block;width:100%;height:100%;min-height:0;';
@@ -1719,8 +1766,8 @@ export function renderLegacyStatusMenu(options: LegacyStatusViewOptions): HTMLEl
   const close = shadow.getElementById('detail-close-btn');
   const modal = shadow.getElementById('detail-modal') as HTMLElement | null;
   close?.removeAttribute('onclick');
-  close?.addEventListener('click', () => { if (modal) modal.style.display = 'none'; });
-  modal?.addEventListener('click', event => { if (event.target === modal) modal.style.display = 'none'; });
+  close?.addEventListener('click', () => hideDetailModal(modal));
+  modal?.addEventListener('click', event => { if (event.target === modal) hideDetailModal(modal); });
 
   return host;
 }

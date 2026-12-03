@@ -1641,6 +1641,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
       if (notice) content.appendChild(noticeElement());
       content.appendChild(renderLegacyStatusMenu({
         state,
+        chatId: activeChatId,
         activeTab,
         selectedOwnerId,
         mutationDisabled: mutationDisabled(),

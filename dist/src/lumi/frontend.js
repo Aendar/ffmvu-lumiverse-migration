@@ -1560,6 +1560,7 @@ export function setup(ctx) {
                 content.appendChild(noticeElement());
             content.appendChild(renderLegacyStatusMenu({
                 state,
+                chatId: activeChatId,
                 activeTab,
                 selectedOwnerId,
                 mutationDisabled: mutationDisabled(),
