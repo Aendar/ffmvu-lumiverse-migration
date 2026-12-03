@@ -74,6 +74,20 @@ export function humanReason(raw) {
     const detail = text.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{3,}:?\s*/, '');
     if (code === 'GUI_INTENT_NO_CHANGE')
         return 'Ничего не изменилось.';
+    if (code === 'GUI_VARIABLE_KEY_EXISTS')
+        return 'Запись с таким именем здесь уже есть.';
+    if (code === 'GUI_VARIABLE_COUPLED_DOMAIN')
+        return 'Это поле связано с другими (гардероб, экипировка, инвентарь) — меняй его через соответствующую вкладку.';
+    if (code === 'GUI_VARIABLE_VALUE_NOT_JSON')
+        return 'Значение должно быть текстом, числом, да/нет или структурой.';
+    if (/^GUI_VARIABLE_(PROTECTED_ROOT|ROOT_MUTATION_FORBIDDEN)$/.test(code))
+        return 'Корневые разделы состояния нельзя переименовать или удалить.';
+    if (code === 'GUI_VARIABLE_RENAME_ARRAY_UNSUPPORTED')
+        return 'Элементы списка нельзя переименовать.';
+    if (code === 'GUI_WORLDCALC_ITEM_NOT_EDITABLE')
+        return 'Эта запись мира не редактируется вручную.';
+    if (/^(GUI_ROOT_TIP_CHANGED|GUI_LINEAGE_TIP_CHANGED|GUI_COMMITTED_UNBOUND_BRANCH_CHANGED)$/.test(code))
+        return 'Пока ты редактировал, чат изменился (свайп, удаление или новый ход). Данные обновлены — повтори действие.';
     if (/BLOCKED_DURING_GENERATION$/.test(code))
         return 'Идёт генерация. Изменения можно внести, когда модель ответит.';
     if (/STALE|COMMIT_CONFLICT|BRANCH_CHANGED/.test(code))

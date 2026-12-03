@@ -7,7 +7,7 @@ export const VARIABLES_EDITOR_CSS = `
   .ve-toolbar{display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:4;padding:4px 0 8px;background:rgba(0,31,63,.96);}
   .ve-search{flex:1;min-width:0;background:rgba(0,0,0,.22);border:1px solid var(--border-color);color:var(--text-primary);padding:7px 9px;border-radius:5px;outline:none;}
   .ve-search:focus{border-color:var(--accent-primary);box-shadow:0 0 0 1px rgba(0,229,255,.16);}
-  .ve-hint{font-size:.76em;color:var(--text-secondary);white-space:nowrap;}
+  .ve-hint{font-size:.76em;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto;}
   .ve-tree{display:flex;flex-direction:column;gap:4px;padding-bottom:12px;}
   .ve-node,.ve-leaf{border:1px solid rgba(0,229,255,.18);border-radius:5px;background:rgba(0,12,28,.28);}
   .ve-node>summary{display:flex;align-items:center;gap:6px;min-height:34px;padding:5px 7px;cursor:pointer;list-style:none;}
@@ -26,7 +26,11 @@ export const VARIABLES_EDITOR_CSS = `
   .ve-btn:disabled{opacity:.35;cursor:not-allowed;}
   .ve-children{display:flex;flex-direction:column;gap:4px;padding:0 6px 6px 18px;}
   .ve-leaf{display:grid;grid-template-columns:minmax(130px,.8fr) minmax(180px,1.4fr) auto;align-items:center;gap:7px;padding:6px 7px;}
-  .ve-value{min-width:0;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:pre-wrap;word-break:break-word;max-height:4.8em;overflow-y:auto;}
+  .ve-value{min-width:0;color:var(--text-primary);overflow:hidden;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;cursor:default;}
+  .ve-value.ve-expanded{display:block;-webkit-line-clamp:unset;}
+  .ve-value-empty{color:var(--text-secondary);font-style:italic;opacity:.7;}
+  .ve-leaf .ve-actions,.ve-node>summary .ve-actions{opacity:.18;transition:opacity .12s;}
+  .ve-leaf:hover .ve-actions,.ve-leaf:focus-within .ve-actions,.ve-node>summary:hover .ve-actions,.ve-node>summary:focus-within .ve-actions{opacity:1;}
   .ve-type{font-size:.68em;color:var(--text-secondary);opacity:.72;margin-left:5px;}
   .ve-empty{padding:16px;text-align:center;color:var(--text-secondary);}
   .ve-modal-overlay{position:absolute;inset:0;font-size:13.6px;z-index:60000;background:rgba(0,0,0,.76);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;backdrop-filter:blur(2px);}
@@ -37,6 +41,7 @@ export const VARIABLES_EDITOR_CSS = `
   .ve-input,.ve-textarea,.ve-select{width:100%;box-sizing:border-box;background:rgba(0,0,0,.25);border:1px solid var(--border-color);border-radius:5px;color:var(--text-primary);padding:8px;outline:none;}
   .ve-textarea{min-height:110px;resize:vertical;}
   .ve-modal-actions{display:flex;justify-content:flex-end;gap:7px;margin-top:12px;}
+  .ve-error{margin:8px 0 0;padding:7px 9px;border-radius:5px;background:rgba(255,90,90,.12);border:1px solid rgba(255,110,110,.4);color:#ffc4c4;font-size:.86em;}
   .ve-path{font-size:.7em;color:var(--text-secondary);opacity:.7;word-break:break-all;margin-top:2px;}
   @media(max-width:680px){.ve-leaf{grid-template-columns:1fr;}.ve-actions{justify-content:flex-start;}.ve-hint{display:none;}}
 `;
@@ -93,6 +98,9 @@ function veType(value) {
         return 'array';
     return typeof value;
 }
+function veNormalizedName(value) {
+    return value.toLowerCase().replace(/[\s_\-.]+/g, '');
+}
 function vePrimitiveText(value) {
     if (value === null)
         return 'null';
@@ -132,6 +140,29 @@ function veMatches(key, value, query, path, depth = 0) {
     if (isRecord(value))
         return Object.entries(value).some(([childKey, child]) => veMatches(childKey, child, query, [...path, childKey], depth + 1));
     return false;
+}
+/** Show a validation message inside a dialog without closing it. */
+function veFieldError(modal, text) {
+    let box = modal.querySelector('.ve-error');
+    if (!box) {
+        box = document.createElement('div');
+        box.className = 've-error';
+        const actions = modal.querySelector('.ve-modal-actions');
+        modal.insertBefore(box, actions);
+    }
+    box.textContent = text;
+}
+function veClearFieldError(modal) {
+    modal.querySelector('.ve-error')?.remove();
+}
+function veParentAt(state, path) {
+    let current = state;
+    for (const segment of path.slice(0, -1)) {
+        if (current === null || typeof current !== 'object')
+            return undefined;
+        current = current[segment];
+    }
+    return current;
 }
 function veButton(label, className = '') {
     const button = document.createElement('button');
@@ -223,10 +254,15 @@ function veShowEdit(root, path, value, options) {
         input.step = 'any';
         input.value = String(value);
         field.appendChild(input);
+        input.type = 'text';
+        input.inputMode = 'decimal';
         read = () => {
-            const number = Number(input.value);
+            const raw = input.value.trim().replace(',', '.');
+            if (!raw)
+                throw new Error('Введи число.');
+            const number = Number(raw);
             if (!Number.isFinite(number))
-                throw new Error('Value must be a finite number');
+                throw new Error('Это не число: «' + input.value.trim() + '».');
             return number;
         };
     }
@@ -250,9 +286,10 @@ function veShowEdit(root, path, value, options) {
             dialog.close();
         }
         catch (error) {
-            window.alert(String(error));
+            veFieldError(dialog.modal, error instanceof Error ? error.message : String(error));
         }
     });
+    dialog.modal.addEventListener('input', () => veClearFieldError(dialog.modal));
 }
 function veShowRename(root, path, key, options) {
     const dialog = veModalBase(root, 'Rename key');
@@ -271,11 +308,23 @@ function veShowRename(root, path, key, options) {
     dialog.modal.appendChild(field);
     veModalActions(dialog.modal, dialog.close, 'Rename', () => {
         const newKey = input.value.trim();
-        if (!newKey)
+        if (!newKey) {
+            veFieldError(dialog.modal, 'Имя не может быть пустым.');
             return;
+        }
+        if (newKey === key) {
+            dialog.close();
+            return;
+        }
+        const parent = veParentAt(options.state, path);
+        if (parent && typeof parent === 'object' && Object.prototype.hasOwnProperty.call(parent, newKey)) {
+            veFieldError(dialog.modal, 'Запись «' + newKey + '» здесь уже есть.');
+            return;
+        }
         options.onIntent({ type: 'variable.rename', path, newKey });
         dialog.close();
     });
+    dialog.modal.addEventListener('input', () => veClearFieldError(dialog.modal));
     queueMicrotask(() => { input.focus(); input.select(); });
 }
 function veShowAdd(root, parentPath, parent, options) {
@@ -318,10 +367,17 @@ function veShowAdd(root, parentPath, parent, options) {
     }
     structureField.append(structureLabel, structure);
     dialog.modal.append(keyField, structureField);
+    dialog.modal.addEventListener('input', () => veClearFieldError(dialog.modal));
     veModalActions(dialog.modal, dialog.close, 'Add', () => {
         const key = keyInput.value.trim();
-        if (!key)
+        if (!key) {
+            veFieldError(dialog.modal, 'Укажи имя записи.');
             return;
+        }
+        if (Object.prototype.hasOwnProperty.call(parent, key)) {
+            veFieldError(dialog.modal, 'Запись «' + key + '» здесь уже есть.');
+            return;
+        }
         let value;
         if (structure.value === 'text')
             value = '';
@@ -394,7 +450,8 @@ function veRenderEntry(root, key, value, path, parentIsArray, depth, query, opti
         keyLine.className = 've-key';
         keyLine.textContent = key;
         keyBox.appendChild(keyLine);
-        if (tuple) {
+        // A labeled tuple's label is noise when it just repeats the key.
+        if (tuple && veNormalizedName(String(value[1])) !== veNormalizedName(key)) {
             const label = document.createElement('div');
             label.className = 've-meta';
             label.textContent = value[1];
@@ -402,10 +459,32 @@ function veRenderEntry(root, key, value, path, parentIsArray, depth, query, opti
         }
         const valueBox = document.createElement('div');
         valueBox.className = 've-value';
-        valueBox.textContent = vePrimitiveText(effectiveValue);
-        row.append(keyBox, valueBox, veActionButtons(root, path, key, value, parentIsArray, options));
+        const emptyValue = effectiveValue === null || effectiveValue === '';
+        if (emptyValue) {
+            valueBox.classList.add('ve-value-empty');
+            valueBox.textContent = effectiveValue === null ? 'не задано' : 'пусто';
+        }
+        else {
+            valueBox.textContent = vePrimitiveText(effectiveValue);
+        }
+        const actions = veActionButtons(root, path, key, value, parentIsArray, options);
+        const editButton = Array.from(actions.querySelectorAll('button')).find(button => button.textContent === 'Edit');
+        valueBox.title = editButton && !editButton.disabled ? 'Двойной клик — изменить' : '';
+        // Long values are clamped; a click expands/collapses them instead of a nested scrollbar.
+        valueBox.addEventListener('click', () => {
+            if (valueBox.classList.contains('ve-expanded') || valueBox.scrollHeight > valueBox.clientHeight + 1)
+                valueBox.classList.toggle('ve-expanded');
+        });
+        valueBox.addEventListener('dblclick', event => {
+            event.preventDefault();
+            if (editButton && !editButton.disabled)
+                editButton.click();
+        });
+        row.append(keyBox, valueBox, actions);
         return row;
     }
+    // When the container's own name matches, show everything inside it.
+    const childQuery = query && key.toLocaleLowerCase('ru').includes(query) ? '' : query;
     const details = document.createElement('details');
     details.className = 've-node';
     details.dataset.uiKey = 've:' + JSON.stringify(path);
@@ -428,7 +507,7 @@ function veRenderEntry(root, key, value, path, parentIsArray, depth, query, opti
     children.className = 've-children';
     if (Array.isArray(effectiveValue)) {
         visibleEntries.forEach(([childKey, child]) => {
-            const rendered = veRenderEntry(root, childKey, child, [...path, childKey], true, depth + 1, query, options);
+            const rendered = veRenderEntry(root, childKey, child, [...path, childKey], true, depth + 1, childQuery, options);
             if (rendered)
                 children.appendChild(rendered);
         });
@@ -436,7 +515,7 @@ function veRenderEntry(root, key, value, path, parentIsArray, depth, query, opti
     else {
         const object = effectiveValue;
         for (const [childKey, child] of visibleEntries) {
-            const rendered = veRenderEntry(root, childKey, child, [...path, childKey], false, depth + 1, query, options);
+            const rendered = veRenderEntry(root, childKey, child, [...path, childKey], false, depth + 1, childQuery, options);
             if (rendered)
                 children.appendChild(rendered);
         }
@@ -472,7 +551,7 @@ export function renderVariablesEditor(root, options) {
     search.value = options.search;
     const hint = document.createElement('span');
     hint.className = 've-hint';
-    hint.textContent = 'Edit values · manage user entries';
+    hint.textContent = 'Двойной клик по значению — изменить';
     toolbar.append(search, hint);
     const tree = document.createElement('div');
     tree.className = 've-tree';
