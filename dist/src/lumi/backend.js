@@ -485,7 +485,10 @@ async function bindStagedCheckpointRoot(rt, scope, prior, staged, boundary) {
     if (!root)
         throw new Error('CHECKPOINT_ROOT_ANCHOR_MISSING');
     const stillCurrent = await rt.resolver.resolve(scope, root.baseNodeId, toHostTranscript(verificationMessages));
-    if (!sameGuiHead(prior, stillCurrent))
+    const unchanged = prior.health === 'ok'
+        ? sameGuiHead(prior, stillCurrent)
+        : stillCurrent.health === prior.health && stillCurrent.nodeId === prior.nodeId && stillCurrent.stateHash === prior.stateHash;
+    if (!unchanged)
         throw new Error('CHECKPOINT_STALE_SEMANTIC_HEAD');
     await rt.anchors.putRoot({
         anchorId: 'root',
@@ -500,6 +503,48 @@ async function bindStagedCheckpointRoot(rt, scope, prior, staged, boundary) {
         verified.stateHash !== staged.stateHash)
         throw new Error('CHECKPOINT_BINDING_VERIFICATION_FAILED');
     return verified;
+}
+/**
+ * Recovery for a chat whose transcript no longer resolves (a middle message
+ * was deleted, a turn's commit conflicted, history was edited by hand, ...).
+ * Takes the state of the latest assistant reply that has a known state and
+ * re-anchors it at the exact current transcript as a checkpoint. Messages are
+ * untouched; earlier commits stay in the store.
+ */
+async function rebaseToCurrentTranscript(rt, scope) {
+    const before = await resolveGuiHead(rt, scope);
+    if (before.head.health === 'ok')
+        throw new Error('REBASE_NOT_NEEDED');
+    const transcript = toHostTranscript(before.messages);
+    let sourceNodeId = null;
+    let sourceMessageId = null;
+    for (let index = before.messages.length - 1; index >= 0 && !sourceNodeId; index--) {
+        const message = before.messages[index];
+        if (message.role !== 'assistant')
+            continue;
+        const swipeId = Number.isInteger(message.swipe_id) ? message.swipe_id : 0;
+        const variantId = (await rt.variants.read(scope, String(message.id)))?.bySwipeIndex[swipeId];
+        const anchor = variantId ? await rt.anchors.read(scope, variantId) : null;
+        if (!anchor?.tipNodeId)
+            continue;
+        try {
+            await rt.state.materializer.materialize(scope, anchor.tipNodeId);
+            sourceNodeId = anchor.tipNodeId;
+            sourceMessageId = String(message.id);
+        }
+        catch { /* tip not materializable; keep looking further back */ }
+    }
+    sourceNodeId ??= before.root.baseNodeId;
+    const last = transcript.at(-1);
+    const boundary = last ? {
+        throughMessageId: last.id,
+        activePrefixHash: await activePrefixHash(transcript, last.id),
+        fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
+    } : undefined;
+    const snapshot = await rt.state.exportPortableSnapshot(scope, sourceNodeId);
+    const staged = await rt.state.stagePortableSnapshotCheckpoint(scope, snapshot, boundary, createId('rebase'));
+    await bindStagedCheckpointRoot(rt, scope, before.head, staged, boundary);
+    return { previous: before.head, staged, sourceMessageId };
 }
 /**
  * Pre-current schema upgrades are checkpoint rebases at the exact current transcript
@@ -2101,6 +2146,12 @@ spindle.permissions.onChanged(({ permission, granted }) => {
     }
 });
 spindle.on('CHAT_FORKED', (payload, userId) => onChatForked(payload, userId));
+// Deleting a message can move the semantic head; let the StatusMenu refresh.
+spindle.on('MESSAGE_DELETED', (payload, userId) => {
+    const chatId = String(payload?.chatId ?? '');
+    if (userId && chatId)
+        publish(userId, { phase: 'transcript_changed', chatId, cause: 'message_deleted' });
+});
 spindle.on('MESSAGE_EDITED', (payload, userId) => reconcileMessageEditPayload(payload, userId));
 spindle.on('MESSAGE_SWIPED', (payload, userId) => reconcileSwipePayload(payload, userId));
 spindle.on('SWIPE_EDITED', (payload, userId) => reconcileSwipePayload(payload, userId));
@@ -2213,6 +2264,32 @@ spindle.onFrontendMessage(async (payload, userId) => {
                 type: 'ffmvu_snapshot_export_result', ok: false, requestId, chatId,
                 reason: String(error),
             }, userId);
+        }
+        return;
+    }
+    if (payload?.type === 'ffmvu_rebase_to_transcript') {
+        const chatId = String(payload.chatId ?? '');
+        const reply = (body) => spindle.sendToFrontend({ type: 'ffmvu_rebase_result', chatId, ...body }, userId);
+        if (!chatId)
+            return reply({ ok: false, reason: 'REBASE_CHAT_ID_REQUIRED' });
+        const scope = { userId, chatId };
+        knownScopeByChat.set(chatId, scope);
+        if (contexts.getForScope(scope))
+            return reply({ ok: false, reason: 'REBASE_BLOCKED_DURING_GENERATION' });
+        try {
+            const rt = runtime(userId);
+            const result = await rebaseToCurrentTranscript(rt, scope);
+            publish(userId, {
+                phase: 'rebase_complete', chatId,
+                previousHealth: result.previous.health, previousReason: result.previous.reason ?? null,
+                finalNodeId: result.staged.nodeId, finalStateHash: result.staged.stateHash,
+                sourceMessageId: result.sourceMessageId,
+                turn: Number(result.staged.state.Narrative.Turn) || 0,
+            });
+            reply({ ok: true, turn: Number(result.staged.state.Narrative.Turn) || 0, sourceMessageId: result.sourceMessageId });
+        }
+        catch (error) {
+            reply({ ok: false, reason: String(error instanceof Error ? error.message : error) });
         }
         return;
     }

@@ -74,6 +74,12 @@ export function humanReason(raw) {
     const detail = text.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{3,}:?\s*/, '');
     if (code === 'GUI_INTENT_NO_CHANGE')
         return 'Ничего не изменилось.';
+    if (code === 'REBASE_NOT_NEEDED')
+        return 'Состояние уже в порядке, восстанавливать нечего.';
+    if (code === 'REBASE_BLOCKED_DURING_GENERATION')
+        return 'Идёт генерация. Восстановить состояние можно после неё.';
+    if (/^CHECKPOINT_(TRANSCRIPT_CHANGED|STALE_SEMANTIC_HEAD|BOUNDARY_MESSAGE_MISSING|EMPTY_BOUNDARY_CHANGED)$/.test(code))
+        return 'Переписка изменилась во время восстановления. Попробуй ещё раз.';
     if (code === 'GUI_VARIABLE_KEY_EXISTS')
         return 'Запись с таким именем здесь уже есть.';
     if (code === 'GUI_VARIABLE_COUPLED_DOMAIN')
@@ -111,6 +117,47 @@ export function humanReason(raw) {
     if (code)
         return 'Не получилось (' + code + ')' + (detail ? ': ' + detail : '.');
     return text || 'Не получилось.';
+}
+const PATCH_FAILURE_TEXT = {
+    model_state_not_injected: 'модель не получила текущее состояние, поэтому её патч отброшен',
+    malformed_json: 'модель выдала битый JSON в патче',
+    missing_replace_path: 'патч пытался заменить поле, которого нет',
+    missing_remove_path: 'патч пытался удалить поле, которого нет',
+    authorization: 'патч трогал поля, которые модели менять нельзя',
+    forbidden_operation: 'патч использовал запрещённую операцию',
+    schema_validation: 'после патча состояние не прошло проверку схемы',
+    resource_limit: 'патч слишком большой',
+};
+/** Player-facing line for backend lifecycle events worth interrupting for. */
+export function statusMessage(status) {
+    const phase = String(status.phase ?? '');
+    if (phase === 'failed_patch') {
+        const why = PATCH_FAILURE_TEXT[String(status.failureClass ?? '')] ?? 'патч не применился';
+        return { text: 'Ответ сохранён, но состояние за этот ход не изменилось: ' + why + '. Можно перегенерировать ответ или поправить переменные вручную.', kind: 'error' };
+    }
+    if (phase === 'model_commit_conflict' || phase === 'unreconciled') {
+        return { text: 'Состояние за этот ход не записано: пока модель писала, состояние изменилось. Перегенерируй ответ или открой FFMVU, чтобы восстановить.', kind: 'error' };
+    }
+    if (phase === 'blocked') {
+        const reason = String(status.reason ?? '');
+        if (/permission/i.test(reason))
+            return { text: 'FFMVU остановил генерацию: не выдано разрешение chat_mutation в настройках расширения.', kind: 'error' };
+        if (reason === 'pending_generation_exists')
+            return { text: 'FFMVU остановил генерацию: предыдущая ещё не завершилась.', kind: 'error' };
+        if (/^(diverged_history|unreconciled|base_boundary_dirty|stopped_uncommitted|store_error)/.test(reason)) {
+            return { text: 'FFMVU остановил генерацию: история чата не сходится с сохранённым состоянием. Открой меню FFMVU — там есть кнопка восстановления.', kind: 'error' };
+        }
+        if (reason === 'context_handler_aborted_by_host')
+            return { text: 'Lumiverse прервал подготовку состояния (таймаут). Попробуй отправить ещё раз.', kind: 'error' };
+        return reason ? { text: 'FFMVU остановил генерацию: ' + reason, kind: 'error' } : null;
+    }
+    if (phase === 'fork_state_adopted')
+        return { text: 'Ветка получила состояние из исходного чата.', kind: 'ok' };
+    if (phase === 'fork_state_unavailable')
+        return { text: 'У этой ветки нет состояния FFMVU: в исходном чате на точке ветвления оно не определено. Можно загрузить снапшот.', kind: 'error' };
+    if (phase === 'rebase_complete')
+        return { text: 'Состояние восстановлено и привязано к текущей переписке.', kind: 'ok' };
+    return null;
 }
 function safeFilePart(value) {
     return String(value ?? '')
@@ -200,7 +247,7 @@ export function setup(ctx) {
       border-radius:10px;
       overflow:auto;
       overscroll-behavior:contain;
-      background:linear-gradient(150deg,rgba(0,31,63,.88),rgba(0,74,83,.72));
+      background:linear-gradient(150deg,rgba(0,31,63,.98),rgba(0,62,72,.97));
       box-shadow:0 12px 34px rgba(0,0,0,.2);
     }
     .ffsm-head {
@@ -311,6 +358,12 @@ export function setup(ctx) {
     .ffsm-field { display:grid;gap:3px;min-width:0; }
     .ffsm-field label { color:var(--ffsm-accent-soft);font-size:9px; }
     .ffsm-budget { font-size:10px;color:var(--ffsm-accent-soft); }
+    .ffsm-recovery-text { margin:6px 0 10px;line-height:1.5;font-size:13px; }
+    .ffsm-recovery-muted { color:var(--lumiverse-text-muted, #9bb6c4);font-size:12px; }
+    .ffsm-recovery-actions { display:flex;gap:8px;flex-wrap:wrap;margin:6px 0 4px; }
+    .ffsm-btn-primary { background:rgba(0,229,255,.18)!important;border-color:rgba(0,229,255,.6)!important;color:#c9f6ff!important;font-weight:600; }
+    .ffsm-recovery-details { margin-top:10px;font-size:12px;opacity:.8; }
+    .ffsm-recovery-details pre { white-space:pre-wrap;word-break:break-word;margin:6px 0 0; }
     .ffsm-toast { position:absolute;bottom:14px;left:50%;transform:translateX(-50%);z-index:30;max-width:min(560px,80%);display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.45);backdrop-filter:blur(4px); }
     .ffsm-toast-info { background:rgba(8,40,52,.95);border:1px solid rgba(0,229,255,.35);color:#c9f4ff; }
     .ffsm-toast-busy { background:rgba(8,40,52,.95);border:1px solid rgba(0,229,255,.35);color:#c9f4ff; }
@@ -1392,6 +1445,55 @@ export function setup(ctx) {
         content.appendChild(form);
         return content;
     }
+    const HEAD_HEALTH_TEXT = {
+        diverged_history: 'Похоже, из середины чата удалили или заменили сообщение, и сохранённая цепочка состояний больше не совпадает с перепиской.',
+        unreconciled: 'Для одного из ответов нет записи о состоянии: он был написан при выключенном мосте, запись конфликтовала, или сообщение изменили вне FFMVU.',
+        base_boundary_dirty: 'Сообщения, на которые опирается начальное состояние (импорт или снапшот), изменены или удалены.',
+        stopped_uncommitted: 'Последний ответ остановили до того, как состояние успело записаться. Перегенерируй или удали его — либо восстанови состояние ниже.',
+        failed_patch: 'Последний ход не смог обновить состояние.',
+        store_error: 'Не удалось прочитать сохранённое состояние.',
+    };
+    let rebaseArmed = false;
+    let rebaseBusy = false;
+    function renderRecovery(current) {
+        const box = make('div', 'ffsm-content');
+        const panel = card('Состояние не сходится с историей чата');
+        const health = String(current.headHealth ?? '');
+        panel.appendChild(make('p', 'ffsm-recovery-text', HEAD_HEALTH_TEXT[health] ?? 'FFMVU не может определить актуальное состояние для текущей переписки.'));
+        panel.appendChild(make('p', 'ffsm-recovery-text ffsm-recovery-muted', 'Пока это не исправлено, FFMVU не даёт генерировать ответы, чтобы не испортить данные. Восстановление возьмёт состояние последнего ответа, для которого оно известно, и привяжет его к переписке как есть. Сообщения не меняются, старые записи остаются в хранилище.'));
+        const actions = make('div', 'ffsm-recovery-actions');
+        const rebase = make('button', 'ffsm-btn ffsm-btn-primary', rebaseBusy ? 'Восстанавливаю…' : rebaseArmed ? 'Точно? Нажми ещё раз' : 'Продолжить с последнего известного состояния');
+        rebase.disabled = rebaseBusy || !enabled || current.generationPending === true;
+        if (!enabled)
+            rebase.title = 'Сначала включи мост (Arm).';
+        rebase.addEventListener('click', () => {
+            if (!rebaseArmed) {
+                rebaseArmed = true;
+                render();
+                setTimeout(() => { if (rebaseArmed && !rebaseBusy) {
+                    rebaseArmed = false;
+                    render();
+                } }, 5000);
+                return;
+            }
+            rebaseArmed = false;
+            rebaseBusy = true;
+            render();
+            ctx.sendToBackend({ type: 'ffmvu_rebase_to_transcript', chatId: activeChatId ?? '' });
+        });
+        const retry = make('button', 'ffsm-btn', 'Обновить');
+        retry.addEventListener('click', requestState);
+        actions.append(rebase, retry);
+        panel.appendChild(actions);
+        if (current.reason) {
+            const details = make('details', 'ffsm-recovery-details');
+            details.appendChild(make('summary', '', 'Технические детали'));
+            details.appendChild(make('pre', '', String(current.reason)));
+            panel.appendChild(details);
+        }
+        box.appendChild(panel);
+        return box;
+    }
     function renderBody(shell) {
         if (!activeChatId) {
             shell.appendChild(make('div', 'ffsm-empty', 'Open a chat to use FFMVU StatusMenu.'));
@@ -1402,14 +1504,7 @@ export function setup(ctx) {
             return;
         }
         if (snapshot.ok === false) {
-            const box = make('div', 'ffsm-content');
-            const error = card('State unavailable');
-            error.appendChild(make('div', 'ffsm-notice', snapshot.reason ?? 'Active semantic head is unresolved.'));
-            const retry = make('button', 'ffsm-btn', 'Retry');
-            retry.addEventListener('click', requestState);
-            error.appendChild(retry);
-            box.appendChild(error);
-            shell.appendChild(box);
+            shell.appendChild(renderRecovery(snapshot));
             return;
         }
         if (snapshot.initialized === false) {
@@ -1557,6 +1652,49 @@ export function setup(ctx) {
         applyScroll();
         requestAnimationFrame(applyScroll);
     }
+    /**
+     * Once a chat is initialized the legacy StatusMenu replaced the whole shell,
+     * so there was no way to see whether a generation is running, refresh, or
+     * arm/disarm the bridge (a disarmed chat could not be re-armed from the UI).
+     * Put those controls at the right end of the tab row.
+     */
+    function decorateTabRow() {
+        const nav = legacyShadow()?.querySelector('.tab-nav');
+        if (!nav)
+            return;
+        const bar = document.createElement('div');
+        bar.className = 'ffsm-tabbar-controls';
+        bar.style.cssText = 'margin-left:auto;display:flex;align-items:center;gap:6px;padding:0 10px;flex:0 0 auto;font-size:12px;';
+        const chip = (text, title, tone) => {
+            const element = document.createElement('button');
+            element.type = 'button';
+            element.textContent = text;
+            element.title = title;
+            const colors = {
+                ok: 'border-color:rgba(80,220,150,.45);color:#9ff0c6;',
+                warn: 'border-color:rgba(255,190,90,.5);color:#ffd59a;',
+                busy: 'border-color:rgba(0,229,255,.5);color:#9be9ff;',
+                plain: 'border-color:rgba(0,229,255,.28);color:#81d4fa;',
+            }[tone];
+            element.style.cssText = 'background:rgba(0,0,0,.18);border:1px solid;border-radius:999px;padding:3px 10px;cursor:pointer;font:inherit;line-height:1.2;white-space:nowrap;' + colors;
+            return element;
+        };
+        if (snapshot?.generationPending) {
+            const pending = chip('● Генерация…', 'Модель пишет ответ. Правки состояния станут доступны после него.', 'busy');
+            pending.style.cursor = 'default';
+            pending.disabled = true;
+            bar.appendChild(pending);
+        }
+        const bridge = chip(enabled ? 'FFMVU вкл' : 'FFMVU выкл', enabled ? 'Мост включён: ходы обновляют состояние. Нажми, чтобы выключить.' : 'Мост выключен: ходы не меняют состояние, правки недоступны. Нажми, чтобы включить.', enabled ? 'ok' : 'warn');
+        bridge.addEventListener('click', () => {
+            bridge.disabled = true;
+            ctx.sendToBackend({ type: 'ffmvu_set_enabled', enabled: !enabled });
+        });
+        const refresh = chip('⟳', 'Обновить состояние', 'plain');
+        refresh.addEventListener('click', () => { requestState(); });
+        bar.append(bridge, refresh);
+        nav.appendChild(bar);
+    }
     function resetViewMemory() {
         viewMemory.open.clear();
         viewMemory.listHidden.clear();
@@ -1601,6 +1739,7 @@ export function setup(ctx) {
             content.appendChild(shell);
         }
         app.appendChild(frame);
+        decorateTabRow();
         if (diagnosticsOpen)
             app.appendChild(renderDiagnosticOverlay());
         applyPanelHeight();
@@ -1613,12 +1752,19 @@ export function setup(ctx) {
             if (typeof payload.status?.enabled === 'boolean')
                 enabled = payload.status.enabled;
             const phase = String(payload.status?.phase ?? '');
-            if (payload.status?.chatId === activeChatId && [
+            const forActiveChat = payload.status?.chatId === activeChatId;
+            if (forActiveChat && [
                 'commit_complete', 'swipe_navigated', 'gui_commit_complete', 'new_game_complete', 'legacy_import_complete',
                 'schema_auto_migrated', 'continue_commit_complete', 'no_patch', 'stopped_durable',
+                'failed_patch', 'model_commit_conflict', 'unreconciled', 'transcript_changed',
+                'fork_state_adopted', 'fork_state_unavailable', 'rebase_complete', 'snapshot_restore_complete',
             ].includes(phase))
                 requestState();
-            render();
+            const message = forActiveChat ? statusMessage(payload.status ?? {}) : null;
+            if (message)
+                flash(message.text, message.kind);
+            else
+                render();
             return;
         }
         if (payload?.type === 'ffmvu_diagnostic_snapshot_result') {
@@ -1640,6 +1786,16 @@ export function setup(ctx) {
             diagnosticsOpen = true;
             panelOpen = true;
             render();
+            return;
+        }
+        if (payload?.type === 'ffmvu_rebase_result') {
+            if (payload.chatId && payload.chatId !== activeChatId)
+                return;
+            rebaseBusy = false;
+            rebaseArmed = false;
+            if (!payload.ok)
+                flash(humanReason(payload.reason), 'error');
+            requestState();
             return;
         }
         if (payload?.type === 'ffmvu_diagnostic_trace_cleared') {

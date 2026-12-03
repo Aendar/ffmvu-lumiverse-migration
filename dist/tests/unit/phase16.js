@@ -1,0 +1,64 @@
+import { installFakeSpindle, message } from './backend-harness.js';
+let passed = 0;
+function assert(value, text) {
+    if (!value)
+        throw new Error('ASSERT: ' + text);
+    passed += 1;
+}
+const host = installFakeSpindle('u1');
+await import('../../src/lumi/backend.js');
+await host.send({ type: 'ffmvu_set_enabled', enabled: true });
+const reply = (path, value) => `<gametxt>Ход.</gametxt>\n<UpdateVariable><JSONPatch>[{"op":"replace","path":"${path}","value":"${value}"}]</JSONPatch></UpdateVariable>`;
+let seq = 0;
+async function turn(chatId, userId, assistantId, text) {
+    const generationId = 'g' + (++seq);
+    const chat = host.chats.get(chatId) ?? [];
+    chat.push(message(userId, 'user', 'действие'), message(assistantId, 'assistant', ''));
+    host.chats.set(chatId, chat);
+    await host.emit('GENERATION_STARTED', { generationId, chatId, model: 'm', targetMessageId: assistantId, targetSwipeId: 0, generationType: 'normal' });
+    const context = await host.contextHandler({ chatId, generationType: 'normal', dryRun: false, userId: host.userId });
+    if (context.cancelGeneration)
+        return host.statuses.at(-1);
+    await host.interceptor([{ role: 'system', content: '<MODEL_STATE></MODEL_STATE>' }], { chatId, generationId, isDryRun: false, generationType: 'normal' });
+    const saved = chat.find(item => item.id === assistantId);
+    saved.content = text;
+    saved.swipes = [text];
+    await host.emit('GENERATION_ENDED', { generationId, chatId, messageId: assistantId, content: text });
+    return host.statuses.at(-1);
+}
+async function stateReply(chatId) {
+    await host.send({ type: 'ffmvu_gui_get_state', chatId });
+    return [...host.frontend].reverse().find(item => item.type === 'ffmvu_gui_state' && item.chatId === chatId);
+}
+async function rebase(chatId) {
+    await host.send({ type: 'ffmvu_rebase_to_transcript', chatId });
+    return [...host.frontend].reverse().find(item => item.type === 'ffmvu_rebase_result' && item.chatId === chatId);
+}
+host.chats.set('c', [message('greet', 'assistant', 'Начало.')]);
+assert((await turn('c', 'u1', 'a1', reply('/World/Weather', 'Ливень')))?.phase === 'commit_complete', 'turn 1 commits');
+assert((await turn('c', 'u2', 'a2', reply('/World/Location', 'Баня')))?.phase === 'commit_complete', 'turn 2 commits');
+assert((await turn('c', 'u3', 'a3', reply('/World/Weather', 'Туман')))?.phase === 'commit_complete', 'turn 3 commits');
+// A healthy chat does not need (and refuses) a rebase.
+assert((await rebase('c'))?.reason === 'REBASE_NOT_NEEDED', 'rebase is refused on a healthy chat');
+// The player deletes the middle exchange.
+host.chats.set('c', host.chats.get('c').filter(item => item.id !== 'u2' && item.id !== 'a2'));
+await host.emit('MESSAGE_DELETED', { chatId: 'c', messageId: 'a2' });
+assert(host.statuses.some(status => status.phase === 'transcript_changed' && status.chatId === 'c'), 'deleting a message tells the UI to refresh');
+let state = await stateReply('c');
+assert(state?.ok === false && state?.headHealth === 'diverged_history', 'deleting a middle message breaks head resolution: ' + JSON.stringify(state?.headHealth));
+const blocked = await turn('c', 'u4', 'a4', reply('/World/Weather', 'Снег'));
+assert(blocked?.phase === 'blocked', 'and blocks the next generation');
+host.chats.set('c', host.chats.get('c').filter(item => item.id !== 'u4' && item.id !== 'a4'));
+// Recovery: re-anchor the latest known state at the current transcript.
+const result = await rebase('c');
+assert(result?.ok === true, 'rebase succeeds: ' + JSON.stringify(result));
+assert(result?.sourceMessageId === 'a3', 'the state comes from the latest reply with a known state');
+state = await stateReply('c');
+assert(state?.ok === true && state?.initialized === true, 'head resolves again');
+assert(state.state.World.Weather[0] === 'Туман' && state.state.World.Location[0] === 'Баня', 'the latest state (including the deleted turn) is kept');
+const after = await turn('c', 'u5', 'a5', reply('/World/Weather', 'Ясно'));
+assert(after?.phase === 'commit_complete', 'play continues after the rebase: ' + JSON.stringify(after));
+state = await stateReply('c');
+assert(state.state.World.Weather[0] === 'Ясно', 'new turns build on the rebased state');
+console.log(`phase16 recovery checks passed: ${passed}`);
+//# sourceMappingURL=phase16.js.map
