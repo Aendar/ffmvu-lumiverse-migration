@@ -114,6 +114,12 @@ export function humanReason(raw: unknown): string {
   const code = (text.match(/^(?:Error:\s*)?([A-Z][A-Z0-9_]{3,})/) ?? [])[1] ?? '';
   const detail = text.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{3,}:?\s*/, '');
   if (code === 'GUI_INTENT_NO_CHANGE') return 'Ничего не изменилось.';
+  if (/^PORTABLE_SNAPSHOT_(HASH_MISMATCH|STATE_HASH_MISMATCH|PROJECTION_HASH_MISMATCH)$/.test(code)) return 'Файл снапшота повреждён или изменён вручную: не сходится контрольная сумма. Используй исходный файл экспорта.';
+  if (code === 'PORTABLE_SNAPSHOT_FORMAT') return 'Это не снапшот FFMVU или файл из несовместимой версии.';
+  if (/^PORTABLE_SNAPSHOT_(INVALID_STATE|MIGRATION_INVALID)$/.test(code)) return 'Состояние в снапшоте не проходит проверку (возможно, файл из слишком старой версии).';
+  if (/^SNAPSHOT(_IMPORT)?_STALE_HEAD$/.test(code)) return 'Состояние чата изменилось, пока шла загрузка. Данные обновлены — попробуй ещё раз.';
+  if (/^SNAPSHOT(_IMPORT)?_BLOCKED_DURING_GENERATION$/.test(code)) return 'Идёт генерация. Загрузить или выгрузить снапшот можно после неё.';
+  if (code === 'SNAPSHOT_IMPORT_BRIDGE_DISABLED') return 'Мост выключен. Включи его, чтобы загрузить снапшот.';
   if (code === 'REBASE_NOT_NEEDED') return 'Состояние уже в порядке, восстанавливать нечего.';
   if (code === 'REBASE_BLOCKED_DURING_GENERATION') return 'Идёт генерация. Восстановить состояние можно после неё.';
   if (/^CHECKPOINT_(TRANSCRIPT_CHANGED|STALE_SEMANTIC_HEAD|BOUNDARY_MESSAGE_MISSING|EMPTY_BOUNDARY_CHANGED)$/.test(code)) return 'Переписка изменилась во время восстановления. Попробуй ещё раз.';
@@ -169,10 +175,45 @@ export function statusMessage(status: Record<string, unknown>): { text: string; 
     if (reason === 'context_handler_aborted_by_host') return { text: 'Lumiverse прервал подготовку состояния (таймаут). Попробуй отправить ещё раз.', kind: 'error' };
     return reason ? { text: 'FFMVU остановил генерацию: ' + reason, kind: 'error' } : null;
   }
+  if (phase === 'commit_error') return { text: 'Не удалось записать состояние хода: ' + String(status.error ?? 'внутренняя ошибка') + '. Открой FFMVU — если чат заблокирован, там есть кнопка восстановления.', kind: 'error' };
+  if (phase === 'swipe_navigation_unreconciled') return { text: 'Для этого свайпа нет записи о состоянии. Перегенерируй его или восстанови состояние в меню FFMVU.', kind: 'error' };
   if (phase === 'fork_state_adopted') return { text: 'Ветка получила состояние из исходного чата.', kind: 'ok' };
   if (phase === 'fork_state_unavailable') return { text: 'У этой ветки нет состояния FFMVU: в исходном чате на точке ветвления оно не определено. Можно загрузить снапшот.', kind: 'error' };
   if (phase === 'rebase_complete') return { text: 'Состояние восстановлено и привязано к текущей переписке.', kind: 'ok' };
   return null;
+}
+
+function tupleText(value: unknown): string {
+  return String(Array.isArray(value) ? value[0] ?? '' : value ?? '').trim();
+}
+
+/** Short human summary of a portable snapshot, for the confirmation step. */
+export function describeSnapshot(value: PortableSnapshot): string {
+  const state = (value as unknown as { state?: Record<string, any> }).state ?? {};
+  const lines = [
+    'Персонаж: ' + (tupleText(state.Mainchar?.Name) || '—'),
+    'Ход: ' + (Number(value.source?.turn ?? state.Narrative?.Turn) || 0),
+    'Дата в мире: ' + (tupleText(state.World?.Date) || String(value.source?.gameDate ?? '') || '—'),
+    'Локация: ' + (tupleText(state.World?.Location) || '—'),
+  ];
+  if (value.createdAt) lines.push('Снят: ' + new Date(String(value.createdAt)).toLocaleString('ru-RU'));
+  return lines.join('\n');
+}
+
+/** Parse pasted/dropped text into a portable snapshot, or explain why not. */
+export function parseSnapshotText(text: string): { ok: true; snapshot: PortableSnapshot } | { ok: false; reason: string } {
+  const trimmed = text.trim().replace(/^\uFEFF/, '');
+  if (!trimmed) return { ok: false, reason: 'Пусто: в буфере обмена или файле нет текста.' };
+  let parsed: unknown;
+  try { parsed = JSON.parse(trimmed); } catch {
+    return { ok: false, reason: 'Это не JSON. Нужен файл снапшота FFMVU (.ffmvu.json или .json).' };
+  }
+  const record = parsed as Record<string, unknown> | null;
+  if (record && typeof record === 'object' && record.format === PORTABLE_SNAPSHOT_FORMAT_UI) return { ok: true, snapshot: record as unknown as PortableSnapshot };
+  if (record && typeof record === 'object' && ('stat_data' in record || 'ff_mvu_prompt_view' in record)) {
+    return { ok: false, reason: 'Это сохранение старого FF+MVU (stat_data). Его загружают через «Import Legacy Save» на экране новой игры.' };
+  }
+  return { ok: false, reason: 'Формат не распознан: это не снапшот FFMVU (' + PORTABLE_SNAPSHOT_FORMAT_UI + ').' };
 }
 
 function safeFilePart(value: unknown): string {
@@ -382,6 +423,8 @@ export function setup(ctx: SpindleFrontendContextLite) {
     .ffsm-btn-primary { background:rgba(0,229,255,.18)!important;border-color:rgba(0,229,255,.6)!important;color:#c9f6ff!important;font-weight:600; }
     .ffsm-recovery-details { margin-top:10px;font-size:12px;opacity:.8; }
     .ffsm-recovery-details pre { white-space:pre-wrap;word-break:break-word;margin:6px 0 0; }
+    .ffsm-app.ffsm-dropping .ffsm-panel-content { outline:2px dashed rgba(0,229,255,.75);outline-offset:-4px;border-radius:10px; }
+    .ffsm-app.ffsm-dropping .ffsm-panel-content::after { content:'Отпусти файл снапшота, чтобы загрузить его';position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(0,20,35,.72);color:#c9f6ff;font-size:15px;font-weight:600;z-index:40;pointer-events:none;border-radius:10px; }
     .ffsm-toast { position:absolute;bottom:14px;left:50%;transform:translateX(-50%);z-index:30;max-width:min(560px,80%);display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.45);backdrop-filter:blur(4px); }
     .ffsm-toast-info { background:rgba(8,40,52,.95);border:1px solid rgba(0,229,255,.35);color:#c9f4ff; }
     .ffsm-toast-busy { background:rgba(8,40,52,.95);border:1px solid rgba(0,229,255,.35);color:#c9f4ff; }
@@ -705,8 +748,8 @@ export function setup(ctx: SpindleFrontendContextLite) {
     snapshotExportBusy = true;
     snapshotExportRequestId = id;
     snapshotExportAction = action;
-    snapshotExportNotice = action === 'copy' ? 'Preparing authoritative snapshot…' : 'Preparing snapshot download…';
-    render();
+    snapshotExportNotice = '';
+    flash(action === 'copy' ? 'Готовлю снапшот…' : 'Готовлю файл снапшота…', 'busy');
     ctx.sendToBackend({
       type: 'ffmvu_export_snapshot',
       chatId: activeChatId,
@@ -727,33 +770,18 @@ export function setup(ctx: SpindleFrontendContextLite) {
       snapshot.generationPending
     ) return;
 
-    let portable: PortableSnapshot;
-    try {
-      portable = JSON.parse(text) as PortableSnapshot;
-    } catch (error) {
-      snapshotExportNotice = 'Snapshot JSON parse failed: ' + String(error);
-      render();
-      return;
-    }
-    if (!portable || portable.format !== PORTABLE_SNAPSHOT_FORMAT_UI) {
-      snapshotExportNotice = 'Unsupported snapshot format. Expected ' + PORTABLE_SNAPSHOT_FORMAT_UI + '.';
-      render();
-      return;
-    }
-
-    const sourceTurn = Number(portable.source?.turn) || 0;
-    const sourceVersion = String(portable.reducerVersion || portable.stateSchemaVersion || 'unknown');
+    const parsed = parseSnapshotText(text);
+    if (!parsed.ok) { flash(parsed.reason, 'error'); return; }
+    const portable = parsed.snapshot;
     const confirmed = window.confirm(
-      'Restore this portable snapshot at the current chat position?\n\n' +
-      'Chat messages, message IDs, swipes, and their text are not edited.\n' +
-      'Current FFMVU state authority from this point forward will be replaced.\n' +
-      'Snapshot: turn ' + sourceTurn + ' · ' + sourceVersion,
+      'Заменить текущее состояние этим снапшотом?\n\n' + describeSnapshot(portable) + '\n\n' +
+      'Сообщения и свайпы чата не меняются. Дальше игра пойдёт от состояния из снапшота. ' +
+      'Текущее состояние лучше сначала выгрузить («Download JSON»), если оно ещё нужно.',
     );
     if (!confirmed) return;
 
     busy = true;
-    snapshotExportNotice = 'Verifying snapshot and creating transcript checkpoint…';
-    render();
+    flash('Проверяю снапшот и привязываю его к переписке…', 'busy');
     ctx.sendToBackend({
       type: 'ffmvu_import_snapshot',
       mode: 'replace-current',
@@ -764,6 +792,51 @@ export function setup(ctx: SpindleFrontendContextLite) {
       snapshot: portable,
     });
   }
+
+  /** Start a fresh chat from a snapshot (the chat has no FFMVU state yet). */
+  function importSnapshotIntoNewChat(text: string): void {
+    if (!activeChatId || busy) return;
+    if (!enabled) { flash('Мост выключен. Включи его (Arm), чтобы загрузить снапшот.', 'error'); return; }
+    const parsed = parseSnapshotText(text);
+    if (!parsed.ok) { flash(parsed.reason, 'error'); render(); return; }
+    if (!window.confirm('Начать этот чат со снапшота?\n\n' + describeSnapshot(parsed.snapshot))) return;
+    busy = true;
+    flash('Проверяю и загружаю снапшот…', 'busy');
+    ctx.sendToBackend({
+      type: 'ffmvu_import_snapshot',
+      chatId: activeChatId,
+      requestId: requestId('snapshot_import'),
+      snapshot: parsed.snapshot,
+    });
+  }
+
+  /** One entry point for files dropped on the panel. */
+  function importSnapshotFromAnywhere(text: string): void {
+    if (snapshot?.ok && snapshot.initialized) requestSnapshotRestoreText(text);
+    else if (snapshot?.ok && snapshot.initialized === false) importSnapshotIntoNewChat(text);
+    else flash('Сначала восстанови состояние чата (кнопка на экране FFMVU), потом загружай снапшот.', 'error');
+  }
+
+  app.addEventListener('dragover', event => {
+    if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes('Files')) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    app.classList.add('ffsm-dropping');
+  });
+  app.addEventListener('dragleave', event => {
+    if (event.target === app || !app.contains(event.relatedTarget as Node | null)) app.classList.remove('ffsm-dropping');
+  });
+  app.addEventListener('drop', event => {
+    app.classList.remove('ffsm-dropping');
+    const file = event.dataTransfer?.files?.[0];
+    if (!file) return;
+    event.preventDefault();
+    if (!/\.json$/i.test(file.name) && file.type !== 'application/json') {
+      flash('Перетащи файл снапшота .json.', 'error');
+      return;
+    }
+    void file.text().then(importSnapshotFromAnywhere).catch(error => flash('Не удалось прочитать файл: ' + String(error), 'error'));
+  });
 
   function sendIntent(intent: GuiIntent): void {
     if (!activeChatId || !snapshot?.headNodeId || !snapshot.headStateHash || mutationDisabled()) return;
@@ -1297,12 +1370,8 @@ export function setup(ctx: SpindleFrontendContextLite) {
         if (!file) return;
         void file.text().then(value => {
           portableImportText = value;
-          notice = 'Loaded portable snapshot file: ' + file.name;
-          render();
-        }).catch(error => {
-          notice = 'Snapshot file read failed: ' + String(error);
-          render();
-        });
+          importSnapshotIntoNewChat(value);
+        }).catch(error => flash('Не удалось прочитать файл: ' + String(error), 'error'));
       });
 
       const portableText = make('textarea', 'ffsm-textarea') as HTMLTextAreaElement;
@@ -1319,29 +1388,8 @@ export function setup(ctx: SpindleFrontendContextLite) {
       importPortableButton.disabled = !enabled || busy;
       importPortableButton.addEventListener('click', () => {
         if (!activeChatId || busy || !enabled) return;
-        let portable: PortableSnapshot;
-        try {
-          portable = JSON.parse(portableText.value) as PortableSnapshot;
-        } catch (error) {
-          notice = 'Portable snapshot JSON parse failed: ' + String(error);
-          render();
-          return;
-        }
-        if (!portable || portable.format !== PORTABLE_SNAPSHOT_FORMAT_UI) {
-          notice = 'Unsupported snapshot format. Expected ' + PORTABLE_SNAPSHOT_FORMAT_UI + '.';
-          render();
-          return;
-        }
         portableImportText = portableText.value;
-        busy = true;
-        notice = 'Verifying and importing portable snapshot…';
-        render();
-        ctx.sendToBackend({
-          type: 'ffmvu_import_snapshot',
-          chatId: activeChatId,
-          requestId: requestId('snapshot_import'),
-          snapshot: portable,
-        });
+        importSnapshotIntoNewChat(portableText.value);
       });
 
       portableCard.append(fileInput, portableText, importPortableButton);
@@ -1828,6 +1876,9 @@ export function setup(ctx: SpindleFrontendContextLite) {
         'schema_auto_migrated', 'continue_commit_complete', 'no_patch', 'stopped_durable',
         'failed_patch', 'model_commit_conflict', 'unreconciled', 'transcript_changed',
         'fork_state_adopted', 'fork_state_unavailable', 'rebase_complete', 'snapshot_restore_complete',
+        // A frozen attempt means a generation is running: refresh so edits lock and the chip shows.
+        'frozen', 'generation_error', 'commit_error', 'stopped', 'stopped_unreconciled',
+        'swipe_navigation_unreconciled', 'gui_committed_unbound',
       ].includes(phase)) requestState();
       const message = forActiveChat ? statusMessage(payload.status ?? {}) : null;
       if (message) flash(message.text, message.kind);
@@ -1878,24 +1929,21 @@ export function setup(ctx: SpindleFrontendContextLite) {
       snapshotExportBusy = false;
       snapshotExportRequestId = null;
       snapshotExportAction = null;
+      snapshotExportNotice = '';
       if (!payload.ok || !payload.snapshot) {
-        snapshotExportNotice = 'Snapshot export failed: ' + String(payload.reason ?? 'unknown error');
-        render();
+        flash(humanReason(payload.reason ?? 'Не удалось выгрузить снапшот.'), 'error');
         requestState();
         return;
       }
       const portable = payload.snapshot as PortableSnapshot;
       if (action === 'download') {
         downloadPortableSnapshot(portable);
-        snapshotExportNotice = 'Portable snapshot downloaded · turn ' + String(portable.source?.turn ?? '—') + '.';
-        render();
+        flash('Снапшот сохранён: ' + snapshotFileName(portable), 'ok');
         return;
       }
       void copyJson(portable).then(ok => {
-        snapshotExportNotice = ok
-          ? 'Portable snapshot copied · turn ' + String(portable.source?.turn ?? '—') + '.'
-          : 'Clipboard failed. Use Download JSON instead.';
-        render();
+        if (ok) flash('Снапшот скопирован в буфер обмена · ход ' + String(portable.source?.turn ?? '—') + '.', 'ok');
+        else flash('Не удалось скопировать в буфер обмена. Используй «Download JSON».', 'error');
       });
       return;
     }
@@ -1974,14 +2022,8 @@ export function setup(ctx: SpindleFrontendContextLite) {
         legacyImportText = '';
 
         if (payload.mode === 'replace-current') {
-          const sourceVersion = String(payload.sourceReducerVersion ?? 'unknown');
-          const finalVersion = String(payload.finalReducerVersion ?? 'unknown');
-          snapshotExportNotice =
-            'Snapshot restored here · turn ' + String(payload.state?.Narrative?.Turn ?? '—') +
-            (sourceVersion !== finalVersion ? ' · ' + sourceVersion + ' → ' + finalVersion : ' · ' + finalVersion) +
-            ' · transcript unchanged.';
-          notice = '';
-          activeTab = 'variables';
+          flash('Снапшот применён · ход ' + String(payload.state?.Narrative?.Turn ?? '—') + '. Сообщения чата не менялись.', 'ok');
+          snapshotExportNotice = '';
         } else {
           flash('Снапшот загружен · ход ' + String(payload.state?.Narrative?.Turn ?? '—') + '.', 'ok');
           snapshotExportNotice = '';
@@ -1989,10 +2031,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
         }
         render();
       } else {
-        const reason = String(payload.reason ?? 'Portable snapshot import failed');
-        if (snapshot?.initialized) snapshotExportNotice = reason;
-        else notice = reason;
-        render();
+        flash(humanReason(payload.reason ?? 'Не удалось загрузить снапшот.'), 'error');
         if (snapshot?.initialized) requestState();
       }
       return;

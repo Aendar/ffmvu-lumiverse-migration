@@ -1632,7 +1632,7 @@ function installVariablesTab(shadow: ShadowRoot, options: LegacyStatusViewOption
   tools.className = 've-snapshot-tools';
   const note = document.createElement('div');
   note.className = 've-snapshot-note';
-  note.textContent = options.snapshotExportNotice || 'Portable Snapshot · current semantic head · read-only';
+  note.textContent = options.snapshotExportNotice || 'Снапшот текущего состояния · файл .json можно перетащить на панель';
 
   const copy = document.createElement('button');
   copy.type = 'button';
@@ -1663,7 +1663,7 @@ function installVariablesTab(shadow: ShadowRoot, options: LegacyStatusViewOption
       if (!text.trim()) throw new Error('clipboard is empty');
       options.onSnapshotRestoreText(text);
     } catch (error) {
-      options.onUnsupported('Could not read snapshot from clipboard: ' + String(error));
+      options.onUnsupported('Не удалось прочитать буфер обмена: ' + (String(error).includes('empty') ? 'он пуст.' : 'браузер не дал доступ. Используй «Import JSON» или перетащи файл.'));
     }
   });
 
@@ -1677,7 +1677,7 @@ function installVariablesTab(shadow: ShadowRoot, options: LegacyStatusViewOption
     if (!selected || options.snapshotRestoreDisabled) return;
     selected.text()
       .then(text => options.onSnapshotRestoreText(text))
-      .catch(error => options.onUnsupported('Snapshot file read failed: ' + String(error)));
+      .catch(error => options.onUnsupported('Не удалось прочитать файл: ' + String(error)));
   });
 
   const importJson = document.createElement('button');
