@@ -95,6 +95,57 @@ function htmlDetails(record: MutableRecord): string {
   return parts.join(' · ');
 }
 
+type NoticeKind = 'info' | 'busy' | 'ok' | 'error';
+
+const INTENT_LABELS: Record<string, string> = {
+  'outfit.move': 'Переодеваю',
+  'equipment.equip': 'Экипирую',
+  'equipment.unequip': 'Снимаю экипировку',
+  'inventory.delete': 'Удаляю предмет',
+  'variable.set': 'Сохраняю значение',
+  'variable.rename': 'Переименовываю',
+  'variable.delete': 'Удаляю запись',
+  'variable.add': 'Добавляю запись',
+};
+
+/** Turn backend reason codes into something a player can act on. */
+export function humanReason(raw: unknown): string {
+  const text = String(raw ?? '').trim();
+  const code = (text.match(/^(?:Error:\s*)?([A-Z][A-Z0-9_]{3,})/) ?? [])[1] ?? '';
+  const detail = text.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{3,}:?\s*/, '');
+  if (code === 'GUI_INTENT_NO_CHANGE') return 'Ничего не изменилось.';
+  if (/BLOCKED_DURING_GENERATION$/.test(code)) return 'Идёт генерация. Изменения можно внести, когда модель ответит.';
+  if (/STALE|COMMIT_CONFLICT|BRANCH_CHANGED/.test(code)) return 'Состояние успело измениться (новый ход, свайп или правка). Данные обновлены — повтори действие.';
+  if (/BRIDGE_DISABLED$/.test(code)) return 'Мост выключен. Включи его кнопкой Arm.';
+  if (/ALREADY_INITIALIZED$/.test(code)) return 'В этом чате уже есть состояние FFMVU.';
+  if (code === 'GUI_STATE_NOT_INITIALIZED') return 'В этом чате ещё нет состояния FFMVU.';
+  if (code === 'GUI_IMAGE_URL_INVALID') return 'Ссылка на картинку должна начинаться с http:// или https://.';
+  if (code === 'GUI_ACCESSORY_LIMIT_REACHED') return 'Слоты аксессуаров заняты.';
+  if (/NOT_FOUND$/.test(code)) return 'Запись не найдена — возможно, её уже изменила модель. Данные обновлены.';
+  if (/^Invalid (GUI intent|commit) result/i.test(text)) return 'Такое значение не проходит проверку схемы: ' + text.replace(/^Invalid [^:]*:\s*/i, '');
+  if (/STRUCTURAL|PROTECTED/.test(code)) return 'Это служебное поле, его нельзя переименовать или удалить.';
+  if (code) return 'Не получилось (' + code + ')' + (detail ? ': ' + detail : '.');
+  return text || 'Не получилось.';
+}
+
+function safeFilePart(value: unknown): string {
+  return String(value ?? '')
+    .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
+    .replace(/[,.;]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, '_')
+    .slice(0, 40);
+}
+
+/** e.g. Андар_Айнзем_ход-7_30_мая.ffmvu.json */
+export function snapshotFileName(value: PortableSnapshot): string {
+  const state = (value as unknown as { state?: Record<string, any> }).state ?? {};
+  const name = safeFilePart(Array.isArray(state.Mainchar?.Name) ? state.Mainchar.Name[0] : state.Mainchar?.Name) || 'FFMVU';
+  const turn = Number(value.source?.turn) || 0;
+  const date = safeFilePart(String(value.source?.gameDate ?? '').split(',')[0]);
+  return [name, 'ход-' + turn, date].filter(Boolean).join('_') + '.ffmvu.json';
+}
+
 export function setup(ctx: SpindleFrontendContextLite) {
   const removeStyle = ctx.dom.addStyle(`
     .ffsm-app {
@@ -153,6 +204,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
       background:rgba(0,229,255,.72);
     }
     .ffsm-panel-content {
+      position:relative;
       flex:1 1 auto;
       min-height:0;
       width:100%;
@@ -277,6 +329,16 @@ export function setup(ctx: SpindleFrontendContextLite) {
     .ffsm-field { display:grid;gap:3px;min-width:0; }
     .ffsm-field label { color:var(--ffsm-accent-soft);font-size:9px; }
     .ffsm-budget { font-size:10px;color:var(--ffsm-accent-soft); }
+    .ffsm-toast { position:absolute;bottom:14px;left:50%;transform:translateX(-50%);z-index:30;max-width:min(560px,80%);display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.45);backdrop-filter:blur(4px); }
+    .ffsm-toast-info { background:rgba(8,40,52,.95);border:1px solid rgba(0,229,255,.35);color:#c9f4ff; }
+    .ffsm-toast-busy { background:rgba(8,40,52,.95);border:1px solid rgba(0,229,255,.35);color:#c9f4ff; }
+    .ffsm-toast-ok { background:rgba(10,52,36,.95);border:1px solid rgba(80,220,150,.45);color:#b8f5d4; }
+    .ffsm-toast-error { background:rgba(60,18,22,.96);border:1px solid rgba(255,110,110,.5);color:#ffd0d0; }
+    .ffsm-toast-text { flex:1;min-width:0;overflow-wrap:anywhere; }
+    .ffsm-toast-close { flex:0 0 auto;background:none;border:0;color:inherit;opacity:.7;cursor:pointer;font-size:15px;line-height:1;padding:0 2px; }
+    .ffsm-toast-close:hover { opacity:1; }
+    .ffsm-spinner { flex:0 0 auto;width:12px;height:12px;margin-top:1px;border:2px solid rgba(0,229,255,.25);border-top-color:#00e5ff;border-radius:50%;animation:ffsm-spin .8s linear infinite; }
+    @keyframes ffsm-spin { to { transform:rotate(360deg); } }
     .ffsm-notice { padding:8px;border-radius:6px;background:rgba(255,211,106,.08);border:1px solid rgba(255,211,106,.25);color:#ffd36a;font-size:10px;line-height:1.4; }
     .ffsm-tree-search { position:sticky;top:0;z-index:2;background:#002b4c;padding-bottom:6px; }
     .ffsm-tree { max-height:70vh;overflow:auto;padding-right:3px; }
@@ -356,6 +418,36 @@ export function setup(ctx: SpindleFrontendContextLite) {
   let ffSearch = '';
   let variablesSearch = '';
   let notice = '';
+  let noticeKind: NoticeKind = 'info';
+  let noticeTimer: ReturnType<typeof setTimeout> | null = null;
+
+  /** Show a status line; success/info fade on their own, errors stay until dismissed. */
+  function flash(text: string, kind: NoticeKind = 'info'): void {
+    notice = text;
+    noticeKind = kind;
+    if (noticeTimer) clearTimeout(noticeTimer);
+    noticeTimer = null;
+    if (kind === 'ok' || kind === 'info') {
+      noticeTimer = setTimeout(() => {
+        if (notice === text) { notice = ''; render(); }
+      }, kind === 'ok' ? 2500 : 5000);
+    }
+    render();
+  }
+
+  function noticeElement(): HTMLElement {
+    const node = make('div', 'ffsm-toast ffsm-toast-' + noticeKind);
+    if (noticeKind === 'busy') node.appendChild(make('span', 'ffsm-spinner'));
+    node.appendChild(make('span', 'ffsm-toast-text', notice));
+    if (noticeKind !== 'busy') {
+      const close = make('button', 'ffsm-toast-close', '×') as HTMLButtonElement;
+      close.type = 'button';
+      close.title = 'Скрыть';
+      close.addEventListener('click', () => { notice = ''; render(); });
+      node.appendChild(close);
+    }
+    return node;
+  }
   let panelOpen = false;
   let stateRequestInFlight = false;
   let portableImportOpen = false;
@@ -538,9 +630,8 @@ export function setup(ctx: SpindleFrontendContextLite) {
     const json = JSON.stringify(value, null, 2);
     const blobUrl = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
     const link = document.createElement('a');
-    const turn = Number(value.source?.turn) || 0;
     link.href = blobUrl;
-    link.download = 'FFMVU_Portable_Snapshot_turn_' + turn + '.json';
+    link.download = snapshotFileName(value);
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -624,8 +715,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
   function sendIntent(intent: GuiIntent): void {
     if (!activeChatId || !snapshot?.headNodeId || !snapshot.headStateHash || mutationDisabled()) return;
     busy = true;
-    notice = 'Applying ' + intent.type + '…';
-    render();
+    flash((INTENT_LABELS[intent.type] ?? 'Применяю изменение') + '…', 'busy');
     ctx.sendToBackend({
       type: 'ffmvu_gui_intent',
       chatId: activeChatId,
@@ -704,7 +794,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
     if (snapshot?.variantId) status.appendChild(make('span', '', 'Variant ' + snapshot.variantId));
     shell.appendChild(status);
 
-    if (notice) shell.appendChild(make('div', 'ffsm-notice', notice));
+    if (notice) shell.appendChild(noticeElement());
   }
 
   function renderNav(shell: HTMLElement): void {
@@ -951,7 +1041,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
       const del = make('button', 'ffsm-btn ffsm-btn-danger', 'Delete');
       del.disabled = mutationDisabled();
       del.addEventListener('click', () => {
-        if (!window.confirm('Delete "' + item.name + '"?')) return;
+        if (!window.confirm('Удалить «' + item.name + '»?')) return;
         sendIntent({ type: 'inventory.delete', owner: sourceOwner.ref, itemKey: item.key });
       });
       actions.appendChild(del);
@@ -1548,7 +1638,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
 
     const state = activeState();
     if (state && snapshot?.ok && snapshot.initialized) {
-      if (notice) content.appendChild(make('div', 'ffsm-notice', notice));
+      if (notice) content.appendChild(noticeElement());
       content.appendChild(renderLegacyStatusMenu({
         state,
         activeTab,
@@ -1566,10 +1656,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
         snapshotRestoreBusy: busy && snapshotExportNotice.startsWith('Verifying snapshot'),
         onSnapshotRestoreText: requestSnapshotRestoreText,
         onIntent: sendIntent,
-        onUnsupported: message => {
-          notice = message;
-          window.alert(message);
-        },
+        onUnsupported: message => flash(message, 'error'),
       }));
     } else {
       const shell = make('div', 'ffsm-shell');
@@ -1677,11 +1764,11 @@ export function setup(ctx: SpindleFrontendContextLite) {
           generationPending: false,
           state: payload.state,
         };
-        notice = '';
-        render();
+        flash('Сохранено', 'ok');
       } else {
-        notice = String(payload.reason ?? 'GUI mutation failed.');
-        render();
+        const reason = String(payload.reason ?? '');
+        if (reason.startsWith('GUI_INTENT_NO_CHANGE')) { notice = ''; render(); }
+        else flash(humanReason(reason), 'error');
         requestState();
       }
       return;
@@ -1739,7 +1826,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
           notice = '';
           activeTab = 'variables';
         } else {
-          notice = 'Portable snapshot imported · turn ' + String(payload.state?.Narrative?.Turn ?? '—') + '.';
+          flash('Снапшот загружен · ход ' + String(payload.state?.Narrative?.Turn ?? '—') + '.', 'ok');
           snapshotExportNotice = '';
           activeTab = 'overview';
         }

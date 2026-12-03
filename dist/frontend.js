@@ -590,7 +590,7 @@ function veActionButtons(root, path, key, value, parentIsArray, options) {
         remove.disabled = options.mutationDisabled;
         remove.addEventListener('click', event => {
             event.stopPropagation();
-            if (!window.confirm('Delete “' + key + '”?'))
+            if (!window.confirm('Удалить «' + key + '»?'))
                 return;
             options.onIntent({ type: 'variable.delete', path });
         });
@@ -1472,6 +1472,11 @@ function wireCollapsibles(root) {
         });
     });
 }
+/** Prefer the record's display name; otherwise make the storage key readable. */
+function humanTitle(item, key) {
+    const named = statusText(item.Name ?? item.name ?? item.DisplayName ?? item.Title, '').trim();
+    return named || key.replace(/_+/g, ' ').trim();
+}
 function renderList(shadow, container, rawData, owner, options) {
     const listType = container.getAttribute('data-list-type') || 'simple';
     const listFullPath = container.getAttribute('data-bind-list-fullpath') || '';
@@ -1517,8 +1522,7 @@ function renderList(shadow, container, rawData, owner, options) {
                 : null;
             const fragment = template.content.cloneNode(true);
             const itemRecord = record(legacyTupleValue(raw));
-            const name = statusText(itemRecord.Name ?? itemRecord.name, key);
-            const title = listType === 'inventory' || listType === 'grid' ? name : key;
+            const title = humanTitle(itemRecord, key);
             const desc = describe(raw);
             const qtyValue = itemRecord.Qty ?? itemRecord.qty;
             const qty = qtyValue !== undefined && Number(qtyValue) >= 1 ? 'x' + String(qtyValue) : '';
@@ -1583,33 +1587,33 @@ function renderList(shadow, container, rawData, owner, options) {
                         if (options.mutationDisabled)
                             return;
                         if (editableKind === 'skill') {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'skill.delete', skillKey: key });
                             return;
                         }
                         if (editableKind === 'talent') {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'talent.delete', talentKey: key });
                             return;
                         }
                         if (worldCalcSection) {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'worldcalc.delete', section: worldCalcSection, itemKey: key });
                             return;
                         }
                         if (realEstateSection) {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'realestate.clear', section: realEstateSection });
                             return;
                         }
                         if (listType === 'inventory' && owner) {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'inventory.delete', owner, itemKey: key });
                             return;
                         }
                         const legacyDeletePath = statusLegacyDeletePath(owner, container.getAttribute('data-bind-list') || '', key);
                         if (legacyDeletePath) {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'variable.delete', path: legacyDeletePath });
                             return;
                         }
@@ -1646,7 +1650,7 @@ function renderList(shadow, container, rawData, owner, options) {
                     actionDelete.addEventListener('click', event => {
                         event.stopPropagation();
                         actionMenu.style.display = 'none';
-                        if (allowDelete && window.confirm('Delete "' + title + '"?'))
+                        if (allowDelete && window.confirm('Удалить «' + title + '»?'))
                             options.onIntent({ type: 'inventory.delete', owner, itemKey: key });
                     });
                 }
@@ -1656,8 +1660,7 @@ function renderList(shadow, container, rawData, owner, options) {
                 unequip.disabled = options.mutationDisabled;
                 unequip.addEventListener('click', event => {
                     event.stopPropagation();
-                    if (window.confirm('Unequip ' + title + '?'))
-                        options.onIntent({ type: 'equipment.unequip', owner, equipmentKey: key });
+                    options.onIntent({ type: 'equipment.unequip', owner, equipmentKey: key });
                 });
             }
             fragment.querySelectorAll('[data-slot="reward"]').forEach(element => {
@@ -2182,7 +2185,7 @@ function renderWardrobe(shadow, options) {
                     detail.textContent = descriptions.join(' — ');
                     card.appendChild(detail);
                 }
-                const stateParts = [item.Condition, item.Arrangement].filter(Boolean).map(value => statusText(value));
+                const stateParts = [item.Condition, from === 'Worn' ? item.Arrangement : undefined].filter(Boolean).map(value => statusText(value));
                 if (stateParts.length) {
                     const detail = document.createElement('div');
                     detail.className = 'outfit-item-detail outfit-item-state';
@@ -2540,6 +2543,63 @@ function htmlDetails(record) {
     }
     return parts.join(' · ');
 }
+const INTENT_LABELS = {
+    'outfit.move': 'Переодеваю',
+    'equipment.equip': 'Экипирую',
+    'equipment.unequip': 'Снимаю экипировку',
+    'inventory.delete': 'Удаляю предмет',
+    'variable.set': 'Сохраняю значение',
+    'variable.rename': 'Переименовываю',
+    'variable.delete': 'Удаляю запись',
+    'variable.add': 'Добавляю запись',
+};
+/** Turn backend reason codes into something a player can act on. */
+export function humanReason(raw) {
+    const text = String(raw ?? '').trim();
+    const code = (text.match(/^(?:Error:\s*)?([A-Z][A-Z0-9_]{3,})/) ?? [])[1] ?? '';
+    const detail = text.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{3,}:?\s*/, '');
+    if (code === 'GUI_INTENT_NO_CHANGE')
+        return 'Ничего не изменилось.';
+    if (/BLOCKED_DURING_GENERATION$/.test(code))
+        return 'Идёт генерация. Изменения можно внести, когда модель ответит.';
+    if (/STALE|COMMIT_CONFLICT|BRANCH_CHANGED/.test(code))
+        return 'Состояние успело измениться (новый ход, свайп или правка). Данные обновлены — повтори действие.';
+    if (/BRIDGE_DISABLED$/.test(code))
+        return 'Мост выключен. Включи его кнопкой Arm.';
+    if (/ALREADY_INITIALIZED$/.test(code))
+        return 'В этом чате уже есть состояние FFMVU.';
+    if (code === 'GUI_STATE_NOT_INITIALIZED')
+        return 'В этом чате ещё нет состояния FFMVU.';
+    if (code === 'GUI_IMAGE_URL_INVALID')
+        return 'Ссылка на картинку должна начинаться с http:// или https://.';
+    if (code === 'GUI_ACCESSORY_LIMIT_REACHED')
+        return 'Слоты аксессуаров заняты.';
+    if (/NOT_FOUND$/.test(code))
+        return 'Запись не найдена — возможно, её уже изменила модель. Данные обновлены.';
+    if (/^Invalid (GUI intent|commit) result/i.test(text))
+        return 'Такое значение не проходит проверку схемы: ' + text.replace(/^Invalid [^:]*:\s*/i, '');
+    if (/STRUCTURAL|PROTECTED/.test(code))
+        return 'Это служебное поле, его нельзя переименовать или удалить.';
+    if (code)
+        return 'Не получилось (' + code + ')' + (detail ? ': ' + detail : '.');
+    return text || 'Не получилось.';
+}
+function safeFilePart(value) {
+    return String(value ?? '')
+        .replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ')
+        .replace(/[,.;]+/g, ' ')
+        .trim()
+        .replace(/\s+/g, '_')
+        .slice(0, 40);
+}
+/** e.g. Андар_Айнзем_ход-7_30_мая.ffmvu.json */
+export function snapshotFileName(value) {
+    const state = value.state ?? {};
+    const name = safeFilePart(Array.isArray(state.Mainchar?.Name) ? state.Mainchar.Name[0] : state.Mainchar?.Name) || 'FFMVU';
+    const turn = Number(value.source?.turn) || 0;
+    const date = safeFilePart(String(value.source?.gameDate ?? '').split(',')[0]);
+    return [name, 'ход-' + turn, date].filter(Boolean).join('_') + '.ffmvu.json';
+}
 export function setup(ctx) {
     const removeStyle = ctx.dom.addStyle(`
     .ffsm-app {
@@ -2598,6 +2658,7 @@ export function setup(ctx) {
       background:rgba(0,229,255,.72);
     }
     .ffsm-panel-content {
+      position:relative;
       flex:1 1 auto;
       min-height:0;
       width:100%;
@@ -2722,6 +2783,16 @@ export function setup(ctx) {
     .ffsm-field { display:grid;gap:3px;min-width:0; }
     .ffsm-field label { color:var(--ffsm-accent-soft);font-size:9px; }
     .ffsm-budget { font-size:10px;color:var(--ffsm-accent-soft); }
+    .ffsm-toast { position:absolute;bottom:14px;left:50%;transform:translateX(-50%);z-index:30;max-width:min(560px,80%);display:flex;align-items:flex-start;gap:8px;padding:8px 10px;border-radius:8px;font-size:12px;line-height:1.4;box-shadow:0 6px 20px rgba(0,0,0,.45);backdrop-filter:blur(4px); }
+    .ffsm-toast-info { background:rgba(8,40,52,.95);border:1px solid rgba(0,229,255,.35);color:#c9f4ff; }
+    .ffsm-toast-busy { background:rgba(8,40,52,.95);border:1px solid rgba(0,229,255,.35);color:#c9f4ff; }
+    .ffsm-toast-ok { background:rgba(10,52,36,.95);border:1px solid rgba(80,220,150,.45);color:#b8f5d4; }
+    .ffsm-toast-error { background:rgba(60,18,22,.96);border:1px solid rgba(255,110,110,.5);color:#ffd0d0; }
+    .ffsm-toast-text { flex:1;min-width:0;overflow-wrap:anywhere; }
+    .ffsm-toast-close { flex:0 0 auto;background:none;border:0;color:inherit;opacity:.7;cursor:pointer;font-size:15px;line-height:1;padding:0 2px; }
+    .ffsm-toast-close:hover { opacity:1; }
+    .ffsm-spinner { flex:0 0 auto;width:12px;height:12px;margin-top:1px;border:2px solid rgba(0,229,255,.25);border-top-color:#00e5ff;border-radius:50%;animation:ffsm-spin .8s linear infinite; }
+    @keyframes ffsm-spin { to { transform:rotate(360deg); } }
     .ffsm-notice { padding:8px;border-radius:6px;background:rgba(255,211,106,.08);border:1px solid rgba(255,211,106,.25);color:#ffd36a;font-size:10px;line-height:1.4; }
     .ffsm-tree-search { position:sticky;top:0;z-index:2;background:#002b4c;padding-bottom:6px; }
     .ffsm-tree { max-height:70vh;overflow:auto;padding-right:3px; }
@@ -2796,6 +2867,39 @@ export function setup(ctx) {
     let ffSearch = '';
     let variablesSearch = '';
     let notice = '';
+    let noticeKind = 'info';
+    let noticeTimer = null;
+    /** Show a status line; success/info fade on their own, errors stay until dismissed. */
+    function flash(text, kind = 'info') {
+        notice = text;
+        noticeKind = kind;
+        if (noticeTimer)
+            clearTimeout(noticeTimer);
+        noticeTimer = null;
+        if (kind === 'ok' || kind === 'info') {
+            noticeTimer = setTimeout(() => {
+                if (notice === text) {
+                    notice = '';
+                    render();
+                }
+            }, kind === 'ok' ? 2500 : 5000);
+        }
+        render();
+    }
+    function noticeElement() {
+        const node = make('div', 'ffsm-toast ffsm-toast-' + noticeKind);
+        if (noticeKind === 'busy')
+            node.appendChild(make('span', 'ffsm-spinner'));
+        node.appendChild(make('span', 'ffsm-toast-text', notice));
+        if (noticeKind !== 'busy') {
+            const close = make('button', 'ffsm-toast-close', '×');
+            close.type = 'button';
+            close.title = 'Скрыть';
+            close.addEventListener('click', () => { notice = ''; render(); });
+            node.appendChild(close);
+        }
+        return node;
+    }
     let panelOpen = false;
     let stateRequestInFlight = false;
     let portableImportOpen = false;
@@ -2972,9 +3076,8 @@ export function setup(ctx) {
         const json = JSON.stringify(value, null, 2);
         const blobUrl = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
         const link = document.createElement('a');
-        const turn = Number(value.source?.turn) || 0;
         link.href = blobUrl;
-        link.download = 'FFMVU_Portable_Snapshot_turn_' + turn + '.json';
+        link.download = snapshotFileName(value);
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -3051,8 +3154,7 @@ export function setup(ctx) {
         if (!activeChatId || !snapshot?.headNodeId || !snapshot.headStateHash || mutationDisabled())
             return;
         busy = true;
-        notice = 'Applying ' + intent.type + '…';
-        render();
+        flash((INTENT_LABELS[intent.type] ?? 'Применяю изменение') + '…', 'busy');
         ctx.sendToBackend({
             type: 'ffmvu_gui_intent',
             chatId: activeChatId,
@@ -3123,7 +3225,7 @@ export function setup(ctx) {
             status.appendChild(make('span', '', 'Variant ' + snapshot.variantId));
         shell.appendChild(status);
         if (notice)
-            shell.appendChild(make('div', 'ffsm-notice', notice));
+            shell.appendChild(noticeElement());
     }
     function renderNav(shell) {
         const nav = make('div', 'ffsm-nav');
@@ -3361,7 +3463,7 @@ export function setup(ctx) {
             const del = make('button', 'ffsm-btn ffsm-btn-danger', 'Delete');
             del.disabled = mutationDisabled();
             del.addEventListener('click', () => {
-                if (!window.confirm('Delete "' + item.name + '"?'))
+                if (!window.confirm('Удалить «' + item.name + '»?'))
                     return;
                 sendIntent({ type: 'inventory.delete', owner: sourceOwner.ref, itemKey: item.key });
             });
@@ -3941,7 +4043,7 @@ export function setup(ctx) {
         const state = activeState();
         if (state && snapshot?.ok && snapshot.initialized) {
             if (notice)
-                content.appendChild(make('div', 'ffsm-notice', notice));
+                content.appendChild(noticeElement());
             content.appendChild(renderLegacyStatusMenu({
                 state,
                 activeTab,
@@ -3959,10 +4061,7 @@ export function setup(ctx) {
                 snapshotRestoreBusy: busy && snapshotExportNotice.startsWith('Verifying snapshot'),
                 onSnapshotRestoreText: requestSnapshotRestoreText,
                 onIntent: sendIntent,
-                onUnsupported: message => {
-                    notice = message;
-                    window.alert(message);
-                },
+                onUnsupported: message => flash(message, 'error'),
             }));
         }
         else {
@@ -4079,12 +4178,16 @@ export function setup(ctx) {
                     generationPending: false,
                     state: payload.state,
                 };
-                notice = '';
-                render();
+                flash('Сохранено', 'ok');
             }
             else {
-                notice = String(payload.reason ?? 'GUI mutation failed.');
-                render();
+                const reason = String(payload.reason ?? '');
+                if (reason.startsWith('GUI_INTENT_NO_CHANGE')) {
+                    notice = '';
+                    render();
+                }
+                else
+                    flash(humanReason(reason), 'error');
                 requestState();
             }
             return;
@@ -4145,7 +4248,7 @@ export function setup(ctx) {
                     activeTab = 'variables';
                 }
                 else {
-                    notice = 'Portable snapshot imported · turn ' + String(payload.state?.Narrative?.Turn ?? '—') + '.';
+                    flash('Снапшот загружен · ход ' + String(payload.state?.Narrative?.Turn ?? '—') + '.', 'ok');
                     snapshotExportNotice = '';
                     activeTab = 'overview';
                 }

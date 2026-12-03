@@ -380,7 +380,7 @@ function veActionButtons(
     remove.disabled = options.mutationDisabled;
     remove.addEventListener('click', event => {
       event.stopPropagation();
-      if (!window.confirm('Delete “' + key + '”?')) return;
+      if (!window.confirm('Удалить «' + key + '»?')) return;
       options.onIntent({ type: 'variable.delete', path });
     });
     actions.appendChild(remove);

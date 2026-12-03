@@ -753,6 +753,11 @@ function wireCollapsibles(root) {
         });
     });
 }
+/** Prefer the record's display name; otherwise make the storage key readable. */
+function humanTitle(item, key) {
+    const named = statusText(item.Name ?? item.name ?? item.DisplayName ?? item.Title, '').trim();
+    return named || key.replace(/_+/g, ' ').trim();
+}
 function renderList(shadow, container, rawData, owner, options) {
     const listType = container.getAttribute('data-list-type') || 'simple';
     const listFullPath = container.getAttribute('data-bind-list-fullpath') || '';
@@ -798,8 +803,7 @@ function renderList(shadow, container, rawData, owner, options) {
                 : null;
             const fragment = template.content.cloneNode(true);
             const itemRecord = record(legacyTupleValue(raw));
-            const name = statusText(itemRecord.Name ?? itemRecord.name, key);
-            const title = listType === 'inventory' || listType === 'grid' ? name : key;
+            const title = humanTitle(itemRecord, key);
             const desc = describe(raw);
             const qtyValue = itemRecord.Qty ?? itemRecord.qty;
             const qty = qtyValue !== undefined && Number(qtyValue) >= 1 ? 'x' + String(qtyValue) : '';
@@ -864,33 +868,33 @@ function renderList(shadow, container, rawData, owner, options) {
                         if (options.mutationDisabled)
                             return;
                         if (editableKind === 'skill') {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'skill.delete', skillKey: key });
                             return;
                         }
                         if (editableKind === 'talent') {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'talent.delete', talentKey: key });
                             return;
                         }
                         if (worldCalcSection) {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'worldcalc.delete', section: worldCalcSection, itemKey: key });
                             return;
                         }
                         if (realEstateSection) {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'realestate.clear', section: realEstateSection });
                             return;
                         }
                         if (listType === 'inventory' && owner) {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'inventory.delete', owner, itemKey: key });
                             return;
                         }
                         const legacyDeletePath = statusLegacyDeletePath(owner, container.getAttribute('data-bind-list') || '', key);
                         if (legacyDeletePath) {
-                            if (window.confirm('Delete "' + title + '"?'))
+                            if (window.confirm('Удалить «' + title + '»?'))
                                 options.onIntent({ type: 'variable.delete', path: legacyDeletePath });
                             return;
                         }
@@ -927,7 +931,7 @@ function renderList(shadow, container, rawData, owner, options) {
                     actionDelete.addEventListener('click', event => {
                         event.stopPropagation();
                         actionMenu.style.display = 'none';
-                        if (allowDelete && window.confirm('Delete "' + title + '"?'))
+                        if (allowDelete && window.confirm('Удалить «' + title + '»?'))
                             options.onIntent({ type: 'inventory.delete', owner, itemKey: key });
                     });
                 }
@@ -937,8 +941,7 @@ function renderList(shadow, container, rawData, owner, options) {
                 unequip.disabled = options.mutationDisabled;
                 unequip.addEventListener('click', event => {
                     event.stopPropagation();
-                    if (window.confirm('Unequip ' + title + '?'))
-                        options.onIntent({ type: 'equipment.unequip', owner, equipmentKey: key });
+                    options.onIntent({ type: 'equipment.unequip', owner, equipmentKey: key });
                 });
             }
             fragment.querySelectorAll('[data-slot="reward"]').forEach(element => {
@@ -1463,7 +1466,7 @@ function renderWardrobe(shadow, options) {
                     detail.textContent = descriptions.join(' — ');
                     card.appendChild(detail);
                 }
-                const stateParts = [item.Condition, item.Arrangement].filter(Boolean).map(value => statusText(value));
+                const stateParts = [item.Condition, from === 'Worn' ? item.Arrangement : undefined].filter(Boolean).map(value => statusText(value));
                 if (stateParts.length) {
                     const detail = document.createElement('div');
                     detail.className = 'outfit-item-detail outfit-item-state';
