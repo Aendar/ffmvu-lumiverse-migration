@@ -3,6 +3,7 @@ import { statusItems, statusLegacyDeletePath, statusNumber, statusOwnerById, sta
 import { LEGACY_STATUS_BODY_HTML, LEGACY_STATUS_CSS } from './statusmenu-legacy-template.js';
 import { closeLayer, layerOf, openLayer, presentOverlay } from './overlay-layer.js';
 import { isStatePathHiddenFromUi, renderVariablesEditor, VARIABLES_EDITOR_CSS } from './variables-editor.js';
+import { OVERVIEW_CSS, renderOverview } from './statusmenu-overview.js';
 const TAB_IDS = {
     overview: 'tab-tab-1',
     attributes: 'tab-tab-1770046656361',
@@ -195,26 +196,6 @@ const STATUS_LAYOUT_CSS = `
   .tab-nav { flex:0 0 auto; }
   .tab-btn { padding:10px 17px; white-space:nowrap; }
   .tab-content { flex:1 1 auto; height:auto; min-height:0; scrollbar-gutter:stable; }
-  .ff25-grid { grid-template-columns:minmax(245px,29%) minmax(0,1fr); grid-template-areas:"left right" "quests quests"; }
-  .ff25-left { grid-template-columns:minmax(0,1fr); grid-template-rows:auto 1fr; gap:10px; }
-  .ff25-right { grid-template-rows:auto 1fr; gap:10px; }
-  .ff25-lower { grid-template-columns:minmax(0,1fr) minmax(330px,1fr); gap:10px; }
-  .ff25-card { padding:10px; }
-  .ff25-title { padding-bottom:5px; margin-bottom:7px; }
-  .ff25-stat-list { min-height:104px; }
-  .ff25-world .ff25-row { padding:5px 0; }
-  .ff25-character .ff25-rows { flex:0 0 auto; justify-content:flex-start; }
-  .ff25-row { font-size:15px; line-height:1.35; padding:6px 0; }
-  .ff25-avatar-shell { width:min(100%,270px); }
-  .ff25-avatar-image,.ff25-avatar-placeholder { height:auto; aspect-ratio:3/4; max-height:none; object-fit:contain; }
-  .ff25-phys-layout { width:100%; }
-  .ff25-phys-orb { width:112px; height:112px; }
-  .ff25-phys-meter,.ff25-phys-dims { width:76px; height:112px; }
-  .ff25-phys-dim { flex-wrap:wrap; }
-  .ff25-phys-dim strong { font-size:18px; }
-  .ff25-phys-row { grid-template-columns:112px 76px 76px; justify-content:center; gap:14px; padding-left:0; }
-  .ff25-phys-copy,.ff25-phys-meter-copy { text-shadow:0 1px 2px #00141d,0 0 4px #00141d; }
-  .ff25-phys-copy strong,.ff25-phys-unit,.ff25-phys-meter-value { background:rgba(0,20,32,.72); border-radius:4px; padding:2px 4px; }
   .ffmvu-familiar-sheet { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:8px; width:100%; min-width:0; align-items:start; }
   .ffmvu-familiar-sheet>.prop-row-wrapper { width:auto!important; min-width:0; padding:0; }
   .ffmvu-familiar-full { grid-column:1/-1; }
@@ -244,24 +225,12 @@ const STATUS_LAYOUT_CSS = `
   .ffmvu-interior-text { font-size:15px; line-height:1.45; }
   .ffmvu-interior-action { font-size:12px; min-height:26px; padding:3px 6px; align-self:start; }
   @container (max-width:1000px) {
-    .ff25-grid { grid-template-columns:minmax(200px,27%) minmax(0,1fr); }
-    .ff25-lower { grid-template-columns:minmax(0,1fr); }
-    .ff25-phys-layout { width:min(100%,340px); }
     .ffmvu-familiar-sheet { grid-template-columns:minmax(0,1fr) minmax(0,3fr); }
     .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { gap:2px 8px; }
     .ffmvu-familiar-basic-col .ffmvu-familiar-combat { grid-column:span 5; }
     .ffmvu-familiar-aux { grid-template-columns:1fr; }
   }
-  @container (max-width:400px) {
-    .ff25-phys-row { grid-template-columns:96px 64px 64px; gap:10px; }
-    .ff25-phys-orb { width:96px; height:96px; }
-    .ff25-phys-meter,.ff25-phys-dims { width:64px; height:96px; }
-  }
   @container (max-width:650px) {
-    .ff25-grid { grid-template-columns:1fr; grid-template-areas:"left" "right" "quests"; }
-    .ff25-left { grid-template-columns:minmax(0,1fr); grid-template-rows:auto; }
-    .ff25-right { grid-template-rows:auto; }
-    .ff25-avatar-shell { width:min(75%,240px); }
     .ffmvu-familiar-sheet { grid-template-columns:minmax(0,1fr); }
     .ffmvu-familiar-sheet>.ffmvu-familiar-portrait-col { width:min(70%,240px)!important; justify-self:center; }
     .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -296,20 +265,13 @@ function shadowCss() {
         + '.ve-snapshot-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 0 auto;padding:2px 0 0;}'
         + '.ve-snapshot-note{flex:1;min-width:0;color:var(--text-secondary);font-size:.76em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'
         + '.ve-snapshot-layout>.ve-shell{flex:1 1 auto;height:auto;min-height:0;}'
-        + '.ff25-phys-layout{width:min(100%,357px);margin:0 auto;display:grid;grid-template-rows:1fr 1fr;gap:8px;min-height:272px;flex:0 0 auto;}'
-        + '.ff25-phys-row{display:grid;grid-template-columns:112px 76px 76px;justify-content:start;align-items:center;gap:18px;padding-left:3px;}'
-        + '.ff25-phys-orb{position:relative;isolation:isolate;width:112px;height:112px;overflow:hidden;display:grid;place-items:center;border:1px solid var(--accent-primary);border-radius:50%;background:#052938;}'
-        + '.ff25-phys-orb-fill,.ff25-phys-meter-fill{position:absolute;z-index:-1;inset:auto 0 0;height:0;transition:height .3s ease;opacity:.82;}'
-        + '.ff25-phys-bladder{background:linear-gradient(180deg,#f4d66e,#d9aa31);}.ff25-phys-semen{background:linear-gradient(180deg,#fff,#dce9ed);}'
-        + '.ff25-phys-copy{display:grid;gap:3px;text-align:center;text-shadow:0 1px 2px #00141d;}.ff25-phys-label{color:var(--text-secondary);font-size:12px;font-weight:700;letter-spacing:0;}.ff25-phys-value{color:#f3fbff;font:700 20px/1.1 ui-monospace,SFMono-Regular,Consolas,monospace;}.ff25-phys-unit{color:#c4e7f0;font-size:11px;}'
-        + '.ff25-phys-meter{position:relative;isolation:isolate;width:76px;height:112px;overflow:hidden;border:1px solid rgba(0,229,255,.65);border-radius:21px;background:#052938;}.ff25-phys-meter-copy{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:13px 3px;text-align:center;text-shadow:0 1px 2px #00141d;}.ff25-phys-meter-value{color:#f3fbff;font:700 22px/1 ui-monospace,SFMono-Regular,Consolas,monospace;}.ff25-phys-hunger{background:linear-gradient(180deg,#ffe082,#fab025);}.ff25-phys-thirst{background:linear-gradient(180deg,#82b1ff,#4272f5);}.ff25-phys-arousal{background:linear-gradient(180deg,#ff80ab,#fc8bd5);}'
-        + '.ff25-phys-dims{width:76px;height:112px;overflow:hidden;border:1px solid rgba(0,229,255,.65);border-radius:21px;background:#052938;display:grid;grid-template-rows:1fr 1fr;}.ff25-phys-dim{display:flex;align-items:center;justify-content:center;gap:2px;text-align:center;}.ff25-phys-dim+.ff25-phys-dim{border-top:1px solid var(--border-color);}.ff25-phys-dim b{color:var(--accent-primary);font-size:14px;}.ff25-phys-dim strong{color:#f3fbff;font:700 20px/1 ui-monospace,SFMono-Regular,Consolas,monospace;}.ff25-phys-dim small{color:#c4e7f0;font-size:11px;}'
         + '.ffmvu-familiar-portrait-col>.grid-group-card,.ffmvu-familiar-basic-col>.grid-group-card{height:100%;}.ffmvu-familiar-portrait-col>.grid-group-card{display:flex;flex-direction:column;}.ffmvu-familiar-portrait-col>.grid-group-card>.grid-group-content{flex:1;align-items:stretch;}.ffmvu-familiar-portrait-col .img-wrapper{height:100%;}.ffmvu-familiar-portrait-col .avatar-img{height:100%!important;max-height:306px;object-fit:contain;}'
         + '.ffmvu-familiar-aux-wrap{padding-top:4px!important;padding-bottom:4px!important;}.ffmvu-familiar-aux{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;}.ffmvu-familiar-aux-box{min-width:0;padding:6px;border:1px solid rgba(0,229,255,.18);border-radius:4px;background:rgba(0,0,0,.16);}.ffmvu-familiar-mini-title{font-size:.82em;font-weight:700;color:var(--accent-primary);padding-bottom:3px;margin-bottom:4px;border-bottom:1px solid rgba(0,229,255,.2);}.ffmvu-familiar-fields{display:flex;flex-wrap:wrap;margin:0 -4px;}'
         + '.ffmvu-familiar-phys-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px;}.ffmvu-familiar-phys-item{min-width:0;}.ffmvu-familiar-phys-head{display:flex;justify-content:space-between;gap:5px;margin-bottom:3px;color:var(--text-secondary);font-size:.78em;}.ffmvu-familiar-phys-head strong{color:var(--text-primary);font-weight:600;}.ffmvu-familiar-phys-item .stat-bar-track{height:7px;}'
         + '.ffmvu-familiar-full{width:100%!important;flex:1 0 100%!important;padding-top:5px!important;}.ffmvu-familiar-interior{display:grid;}.ffmvu-interior-row{display:grid;grid-template-columns:135px minmax(0,1fr);gap:12px;padding:6px 4px;border-bottom:1px dashed rgba(255,255,255,.12);}.ffmvu-interior-row:last-child{border-bottom:0;}.ffmvu-interior-label{color:var(--text-secondary);font-weight:700;}.ffmvu-interior-stack{display:grid;gap:4px;min-width:0;}.ffmvu-interior-entry{display:flex;align-items:flex-start;gap:6px;min-width:0;}.ffmvu-interior-text{flex:1;min-width:0;color:var(--text-primary);overflow-wrap:anywhere;}.ffmvu-interior-action{flex:0 0 auto;background:transparent;border:1px solid rgba(0,229,255,.28);border-radius:3px;color:var(--text-secondary);padding:1px 5px;font:inherit;font-size:.7em;cursor:pointer;}.ffmvu-interior-action:disabled{opacity:.4;cursor:not-allowed;}.ffmvu-interior-lock{color:#9aaab2;font-style:italic;}'
-        + '@media(max-width:720px){.ff25-phys-layout{min-height:auto;gap:8px;}.ff25-phys-row{grid-template-columns:104px 70px 70px;gap:14px;padding-left:2px;}.ff25-phys-orb{width:104px;height:104px;}.ff25-phys-meter,.ff25-phys-dims{width:70px;height:104px;}.ffmvu-familiar-aux{grid-template-columns:1fr;}.ffmvu-interior-row{grid-template-columns:110px minmax(0,1fr);}}'
+        + '@media(max-width:720px){.ffmvu-familiar-aux{grid-template-columns:1fr;}.ffmvu-interior-row{grid-template-columns:110px minmax(0,1fr);}}'
         + STATUS_LAYOUT_CSS
+        + OVERVIEW_CSS
         + VARIABLES_EDITOR_CSS;
 }
 function bindValues(root, data) {
@@ -362,94 +324,6 @@ function bindValues(root, data) {
             element.style.display = 'block';
         }
     });
-}
-function bindOverview(root, state) {
-    const conditionsValue = root.querySelector('[data-ff25-conditions]');
-    const conditionsRow = conditionsValue?.closest('.ff25-row');
-    const conditions = Object.values(record(state.Mainchar.Conditions));
-    if (conditionsValue) {
-        conditionsValue.textContent = conditions.length
-            ? conditions.map(value => statusText(record(value).State, '')).filter(Boolean).join(' · ')
-            : '—';
-    }
-    const conditionsLabel = conditionsRow?.querySelector('.ff25-label');
-    if (conditionsLabel)
-        conditionsLabel.textContent = 'Conditions';
-    root.querySelectorAll('[data-ff25-cur]').forEach(row => {
-        const current = numberAt(state, row.getAttribute('data-ff25-cur') || '');
-        const maximum = numberAt(state, row.getAttribute('data-ff25-max') || '');
-        const currentElement = row.querySelector('.ff25-stat-current');
-        const maximumElement = row.querySelector('.ff25-stat-max');
-        const fill = row.querySelector('.ff25-stat-fill');
-        if (currentElement)
-            currentElement.textContent = shownNumber(current);
-        if (maximumElement)
-            maximumElement.textContent = shownNumber(maximum);
-        if (fill) {
-            const pct = current !== null && maximum !== null && maximum > 0 ? Math.max(0, Math.min(100, current / maximum * 100)) : 0;
-            fill.style.height = pct + '%';
-        }
-    });
-    const avatar = root.querySelector('.ff25-avatar-image');
-    const placeholder = root.querySelector('.ff25-avatar-placeholder');
-    if (placeholder)
-        placeholder.style.display = avatar && avatar.style.display === 'block' ? 'none' : 'flex';
-    const hphElement = root.getElementById('ff25-hph');
-    const lower = root.getElementById('ff25-lower');
-    const hphTitle = hphElement?.querySelector('.ff25-title');
-    const layout = hphElement?.querySelector('.ff25-hph-layout');
-    if (hphElement)
-        hphElement.style.display = '';
-    if (hphTitle)
-        hphTitle.textContent = 'Physiology';
-    if (lower)
-        lower.classList.remove('ff25-no-hph');
-    if (layout) {
-        layout.className = 'ff25-hph-layout ff25-phys-layout';
-        layout.innerHTML = [
-            '<div class="ff25-phys-row">',
-            '<div class="ff25-phys-orb"><div class="ff25-phys-orb-fill ff25-phys-bladder" id="ff25-bladder-fill"></div><div class="ff25-phys-copy"><span class="ff25-phys-label">BLADDER</span><strong class="ff25-phys-value" id="ff25-bladder-value">—</strong></div></div>',
-            '<div class="ff25-phys-meter"><div class="ff25-phys-meter-fill ff25-phys-hunger" id="ff25-hunger-fill"></div><div class="ff25-phys-meter-copy"><span class="ff25-phys-label">HUNGER</span><strong class="ff25-phys-meter-value" id="ff25-hunger-value">—</strong></div></div>',
-            '<div class="ff25-phys-meter"><div class="ff25-phys-meter-fill ff25-phys-thirst" id="ff25-thirst-fill"></div><div class="ff25-phys-meter-copy"><span class="ff25-phys-label">THIRST</span><strong class="ff25-phys-meter-value" id="ff25-thirst-value">—</strong></div></div>',
-            '</div>',
-            '<div class="ff25-phys-row">',
-            '<div class="ff25-phys-orb"><div class="ff25-phys-orb-fill ff25-phys-semen" id="ff25-semen-fill"></div><div class="ff25-phys-copy"><span class="ff25-phys-label">SEMEN</span><strong class="ff25-phys-value" id="ff25-semen-value">—</strong><span class="ff25-phys-unit">ml</span></div></div>',
-            '<div class="ff25-phys-meter"><div class="ff25-phys-meter-fill ff25-phys-arousal" id="ff25-arousal-fill"></div><div class="ff25-phys-meter-copy"><span class="ff25-phys-label">AROUSAL</span><strong class="ff25-phys-meter-value" id="ff25-arousal-value">—</strong></div></div>',
-            '<div class="ff25-phys-dims" aria-label="Dimensions"><div class="ff25-phys-dim"><b>L:</b><strong id="ff25-length-value">—</strong><small>cm</small></div><div class="ff25-phys-dim"><b>G:</b><strong id="ff25-girth-value">—</strong><small>cm</small></div></div>',
-            '</div>',
-        ].join('');
-    }
-    const clamp10 = (value) => value === null ? 0 : Math.max(0, Math.min(10, value));
-    const bladder = numberAt(state, 'Mainchar.Physiology.Bladder');
-    const hunger = numberAt(state, 'Mainchar.Physiology.Hunger');
-    const thirst = numberAt(state, 'Mainchar.Physiology.Thirst');
-    const arousal = numberAt(state, 'Mainchar.Physiology.Arousal');
-    const semen = numberAt(state, 'Mainchar.Physiology.Reproductive.SemenMl');
-    const semenMax = numberAt(state, 'Mainchar.Physiology.Reproductive.SemenCapacityMl');
-    const length = numberAt(state, 'Narrative.Scene.HPH.player.Penis.LengthCm');
-    const girth = numberAt(state, 'Narrative.Scene.HPH.player.Penis.GirthCm');
-    const write = (id, value) => {
-        const element = root.getElementById(id);
-        if (element)
-            element.textContent = shownNumber(value);
-    };
-    const setHeight = (id, pct) => {
-        const element = root.getElementById(id);
-        if (element)
-            element.style.height = Math.max(0, Math.min(100, pct)) + '%';
-    };
-    setHeight('ff25-bladder-fill', clamp10(bladder) * 10);
-    setHeight('ff25-hunger-fill', clamp10(hunger) * 10);
-    setHeight('ff25-thirst-fill', clamp10(thirst) * 10);
-    setHeight('ff25-arousal-fill', clamp10(arousal) * 10);
-    setHeight('ff25-semen-fill', semen !== null && semenMax !== null && semenMax > 0 ? semen / semenMax * 100 : 0);
-    write('ff25-bladder-value', bladder);
-    write('ff25-hunger-value', hunger);
-    write('ff25-thirst-value', thirst);
-    write('ff25-arousal-value', arousal);
-    write('ff25-semen-value', semen);
-    write('ff25-length-value', length);
-    write('ff25-girth-value', girth);
 }
 function showImage(root, src) {
     if (!src || src === PLACEHOLDER_IMAGE)
@@ -1780,9 +1654,32 @@ export function renderLegacyStatusMenu(options) {
     style.textContent = shadowCss();
     const body = document.createElement('div');
     body.className = 'status-body';
-    body.innerHTML = LEGACY_STATUS_BODY_HTML.replace('Mental State</span><span class="ff25-value" data-bind-val="Mainchar.Mental_state">', 'Conditions</span><span class="ff25-value" data-ff25-conditions>');
+    body.innerHTML = LEGACY_STATUS_BODY_HTML;
     shadow.append(style, body);
     installVariablesTab(shadow, options);
+    const overviewTab = shadow.getElementById(TAB_IDS.overview);
+    if (overviewTab) {
+        renderOverview(overviewTab, options.state, {
+            mutationDisabled: options.mutationDisabled,
+            showDetail: (title, value) => showDetail(shadow, title, value),
+            showImage: src => showImage(shadow, src),
+            imageFor: path => readLocalImage(path) || statusText(getPath(options.state, path), ''),
+            deleteQuest: (key, title) => {
+                if (options.mutationDisabled)
+                    return;
+                const path = statusLegacyDeletePath({ kind: 'player' }, 'Quests', key);
+                if (!path) {
+                    options.onUnsupported('Quest delete is not mapped to a typed intent.');
+                    return;
+                }
+                if (window.confirm('Удалить «' + title + '»?'))
+                    options.onIntent({ type: 'variable.delete', path });
+            },
+            openFamiliars: () => {
+                shadow.querySelectorAll('.tab-nav > .tab-btn')[TAB_ORDER.indexOf('familiars')]?.click();
+            },
+        });
+    }
     shadow.querySelectorAll('[onclick]').forEach(element => element.removeAttribute('onclick'));
     bindValues(shadow, options.state);
     const player = { kind: 'player' };
@@ -1800,7 +1697,6 @@ export function renderLegacyStatusMenu(options) {
     renderFamiliars(shadow, options);
     renderWardrobe(shadow, options);
     renderFfState(shadow, options.state);
-    bindOverview(shadow, options.state);
     wireImages(shadow, options.state, options.onIntent, options.mutationDisabled, options.onUnsupported);
     wireCollapsibles(shadow);
     selectInitialTab(shadow, options);

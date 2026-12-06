@@ -874,6 +874,698 @@ export function renderVariablesEditor(root, options) {
     return shell;
 }
 
+// ---- bundled from dist/src/lumi/statusmenu-overview.js ----
+const OV_SVG_NS = 'http://www.w3.org/2000/svg';
+const ovLastFill = new Map();
+const OV_HEART = 'M26 46 C20 41 5 32 5 19 C5 11 11 6 17 6 C21 6 24 8 26 12 C28 8 31 6 35 6 C41 6 47 11 47 19 C47 32 32 41 26 46Z';
+const OV_DROP = 'M26 3 C26 3 44 23 44 33 A18 18 0 1 1 8 33 C8 23 26 3 26 3Z';
+const OV_BOWL = 'M5 18 H47 C47 34 38 44 26 44 C14 44 5 34 5 18Z';
+const OV_SHAPES = {
+    bladder: { clip: '<circle cx="26" cy="26" r="23"/>', outline: '<circle cx="26" cy="26" r="23"/>', top: 3, bottom: 49 },
+    thirst: { clip: '<path d="' + OV_DROP + '"/>', outline: '<path d="' + OV_DROP + '"/>', top: 3, bottom: 51 },
+    hunger: { clip: '<path d="' + OV_BOWL + '"/>', outline: '<path d="' + OV_BOWL + '"/><path d="M20 48 H32"/>', top: 18, bottom: 44 },
+    reserve: {
+        clip: '<path d="M10 7 H42 V46 H10 Z"/>',
+        outline: '<path d="M5 4 L10 7.5 V46 H42 V7.5 L46 4"/>',
+        extra: '<path class="ov-vessel-ticks" d="M34 16 H42 M37 24 H42 M34 32 H42 M37 40 H42"/>',
+        top: 7,
+        bottom: 46,
+    },
+    arousal: { clip: '<path d="' + OV_HEART + '"/>', outline: '<path d="' + OV_HEART + '"/>', top: 6, bottom: 46 },
+};
+const OV_GRADIENTS = {
+    bladder: ['#f4d66e', '#d9aa31'],
+    thirst: ['#82b1ff', '#4272f5'],
+    hunger: ['#ffe082', '#fab025'],
+    reserve: ['#ffffff', '#dce9ed'],
+    arousal: ['#ff80ab', '#fc8bd5'],
+};
+const OV_SLOT_ORDER = { Head: 0, Torso: 1, Legs: 2, Feet: 3, Extra: 4 };
+const OV_LAYER_ORDER = { Underwear: 0, Base: 1, Outerwear: 2 };
+export const OVERVIEW_CSS = `
+  #tab-tab-1.tab-content.active { display:flex; flex-direction:column; }
+  .ov-defs { position:absolute; width:0; height:0; overflow:hidden; }
+  .ov-grid { flex:1 0 auto; min-height:700px; display:grid; grid-template-columns:250px minmax(0,1fr) 250px; grid-template-rows:auto minmax(0,1fr) auto; gap:8px; color:var(--text-primary); font-size:15px; line-height:1.35; }
+  .ov-card { min-width:0; min-height:0; background:var(--background-card); border:1px solid var(--border-color); border-radius:8px; padding:10px 12px; overflow:hidden; }
+  .ov-col { display:flex; flex-direction:column; gap:8px; min-width:0; min-height:0; }
+  .ov-muted { color:var(--text-secondary); }
+  .ov-ellip { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ov-cap { flex:none; font-size:12px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--text-secondary); }
+  .ov-head { flex:none; display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding-bottom:5px; margin-bottom:2px; border-bottom:1px solid var(--border-color); color:var(--accent-primary); font-size:14px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
+  .ov-head.ov-head-solo { padding-bottom:0; margin-bottom:0; border-bottom:0; }
+  .ov-head-note { min-width:0; color:var(--text-secondary); font-size:13px; font-weight:400; letter-spacing:0; text-transform:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+
+  .ov-world { grid-column:1/-1; height:46px; padding:0 14px; display:flex; align-items:center; gap:14px; white-space:nowrap; }
+  .ov-world-time { color:#f3fbff; font:700 20px/1 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  .ov-sep { flex:none; width:1px; height:20px; background:var(--border-color); }
+  .ov-world-loc { flex:1; }
+
+  .ov-hero { flex:none; display:flex; flex-direction:column; gap:10px; }
+  .ov-id { display:flex; align-items:center; gap:10px; min-width:0; }
+  .ov-avatar { position:relative; flex:none; width:46px; height:46px; border:1px solid var(--accent-primary); border-radius:50%; background:rgba(0,229,255,.05); }
+  .ov-avatar .ov-avatar-img { position:absolute; inset:0; width:100%; height:100%; max-height:none; aspect-ratio:auto; object-fit:cover; border:0; border-radius:50%; cursor:zoom-in; }
+  .ov-avatar .ov-avatar-ph { width:100%; height:100%; aspect-ratio:auto; display:flex; align-items:center; justify-content:center; border:0; border-radius:50%; background:transparent; color:var(--text-secondary); font-size:18px; font-weight:700; }
+  .ov-avatar:has(.ov-avatar-img[style*="display: block"]) .ov-avatar-ph { display:none; }
+  .ov-avatar .ov-avatar-edit { width:20px; height:20px; right:-5px; bottom:-5px; font-size:11px; opacity:0; transition:opacity .15s; }
+  .ov-avatar:hover .ov-avatar-edit, .ov-avatar .ov-avatar-edit:focus-visible { opacity:1; }
+  .ov-name-row { display:flex; align-items:center; gap:7px; min-width:0; }
+  .ov-name { color:#f3fbff; font-size:17px; font-weight:700; }
+  .ov-info { flex:none; width:18px; height:18px; padding:0; display:grid; place-items:center; border:1px solid var(--border-color); border-radius:50%; background:transparent; color:var(--text-secondary); font:italic 700 11px/1 Georgia,serif; cursor:pointer; }
+  .ov-info:hover { border-color:var(--accent-primary); color:var(--accent-primary); }
+  .ov-sub { color:var(--text-secondary); font-size:13px; }
+  .ov-caps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
+  .ov-capsule { display:grid; grid-template-columns:30px minmax(0,1fr); column-gap:7px; row-gap:4px; align-items:center; min-width:0; }
+  .ov-capsule-track { position:relative; width:30px; height:100px; overflow:hidden; border:1px solid rgba(196,239,249,.46); border-radius:16px; background:rgba(127,163,175,.42); box-shadow:inset 0 0 0 1px rgba(0,0,0,.12); }
+  .ov-capsule-fill { position:absolute; inset:auto 0 0; height:0; border-radius:15px; transition:height .9s cubic-bezier(.22,.8,.3,1); }
+  .ov-hp { background:linear-gradient(180deg,#ff8d88,#ff5c63); }
+  .ov-mp { background:linear-gradient(180deg,#75a9ff,#4276ef); }
+  .ov-st { background:linear-gradient(180deg,#69e8aa,#2fcf82); }
+  .ov-capsule-num { min-width:0; color:#eefaff; font:700 15px/1.15 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  .ov-capsule-num small { display:block; margin-top:8px; color:#8fc6d8; font-size:15px; font-weight:500; }
+  .ov-capsule-name { grid-column:1/-1; padding-left:4px; color:var(--text-secondary); font-size:13px; font-weight:700; }
+  .ov-attrs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px 12px; padding-top:9px; border-top:1px solid var(--border-color); }
+  .ov-attr { display:flex; justify-content:space-between; align-items:baseline; font-size:13px; }
+  .ov-attr span { color:var(--text-secondary); }
+  .ov-attr b { color:#f3fbff; font-size:15px; }
+
+  .ov-kit { flex:1; display:flex; flex-direction:column; gap:10px; }
+  .ov-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 8px; min-width:0; }
+  .ov-cond { padding:0 6px; border:1px solid var(--border-color); border-radius:4px; font-size:13px; }
+  .ov-cond.sev-moderate { border-color:rgba(255,213,79,.6); color:#ffe082; }
+  .ov-cond.sev-high { border-color:rgba(255,138,128,.7); color:#ffb4ab; }
+  .ov-list { display:flex; flex-direction:column; gap:3px; min-height:0; overflow-y:auto; }
+
+  .ov-scene { flex:none; display:flex; flex-direction:column; gap:7px; padding:9px 12px; }
+  .ov-focus { flex:1; color:#f3fbff; font-size:16px; font-weight:700; }
+  .ov-scene .ov-line { flex-wrap:nowrap; align-items:center; }
+  .ov-chips { display:flex; gap:6px; min-width:0; overflow:hidden; }
+  .ov-chip { min-width:0; max-width:100%; padding:1px 10px; border:1px solid rgba(0,229,255,.35); border-radius:12px; background:rgba(0,229,255,.06); font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ov-chip span { color:var(--text-secondary); }
+
+  .ov-fams { flex:1; display:flex; flex-direction:column; padding:9px 12px; }
+  .ov-fam-list { flex:1; min-height:0; display:flex; flex-direction:column; overflow-y:auto; }
+  .ov-fam { flex:1 1 0; min-height:82px; max-height:124px; display:grid; grid-template-columns:172px 180px 92px minmax(0,1fr); column-gap:12px; align-items:center; border-top:1px dashed rgba(255,255,255,.1); cursor:pointer; }
+  .ov-fam:first-child { border-top:0; }
+  .ov-fam:hover { background:rgba(0,229,255,.04); }
+  .ov-npc { flex:none; min-height:0; max-height:none; padding:9px 0; grid-template-columns:250px minmax(0,1fr); align-items:start; cursor:default; }
+  .ov-npc .ov-who { align-items:flex-start; }
+  .ov-clamp2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:normal; }
+  .ov-npc:hover { background:transparent; }
+  .ov-who { display:flex; align-items:center; gap:9px; min-width:0; }
+  .ov-face { position:relative; flex:none; width:36px; height:36px; overflow:hidden; display:grid; place-items:center; border:1px solid var(--accent-primary); border-radius:50%; background:rgba(0,229,255,.05); color:var(--text-secondary); font-size:15px; font-weight:700; }
+  .ov-face img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; cursor:zoom-in; }
+  .ov-who-text { min-width:0; }
+  .ov-who-name { color:#f3fbff; font-weight:700; }
+  .ov-who-where { color:var(--text-secondary); font-size:13px; }
+  .ov-bars { display:flex; flex-direction:column; gap:5px; }
+  .ov-bar { display:grid; grid-template-columns:22px minmax(0,1fr) 64px; align-items:center; gap:6px; font-size:13px; }
+  .ov-bar > span:first-child { color:var(--text-secondary); font-weight:700; }
+  .ov-bar-track { height:6px; overflow:hidden; border-radius:3px; background:rgba(0,0,0,.5); }
+  .ov-bar-fill { width:0; height:100%; border-radius:3px; transition:width .9s cubic-bezier(.22,.8,.3,1); }
+  .ov-bar-val { color:#cfe8f0; font:12.5px/1 ui-monospace,SFMono-Regular,Consolas,monospace; text-align:right; white-space:nowrap; }
+  .ov-needs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 8px; }
+  .ov-need { display:inline-flex; align-items:center; gap:5px; color:#f3fbff; font-size:14px; font-weight:700; }
+  .ov-mood { min-width:0; font-size:14px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .ov-mood span { color:var(--text-secondary); }
+  .ov-empty { color:#90a4ae; font-size:14px; padding:8px 0; }
+
+  .ov-phys { display:flex; flex-direction:column; padding:9px 12px; }
+  .ov-phys-row { flex:1; min-height:0; display:flex; align-items:center; gap:10px; border-bottom:1px dashed rgba(255,255,255,.1); }
+  .ov-phys-row:last-child { border-bottom:0; }
+  .ov-phys-text { flex:1; min-width:0; }
+  .ov-phys-band { color:#cfe8f0; font-size:13px; }
+  .ov-phys-num { color:#f3fbff; font:700 20px/1 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:nowrap; }
+  .ov-phys-num small { color:var(--text-secondary); font-size:12px; font-weight:400; }
+  .ov-phys-num.ov-stack { display:flex; flex-direction:column; align-items:flex-end; gap:3px; }
+  .ov-body { flex:none; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; padding-top:8px; font-size:14px; }
+  .ov-body b { color:#f3fbff; font-size:15px; }
+  .ov-buffs { padding:0; border:0; background:transparent; color:var(--text-secondary); font:inherit; font-size:13px; text-decoration:underline dotted rgba(129,212,250,.5); text-underline-offset:3px; cursor:pointer; }
+  .ov-buffs:hover { color:var(--accent-primary); }
+
+  .ov-vessel { flex:none; width:40px; height:40px; overflow:visible; }
+  .ov-vessel.ov-mini { width:16px; height:16px; }
+  .ov-vessel-bg { fill:#052938; }
+  .ov-vessel-line { fill:none; stroke:rgba(0,229,255,.85); stroke-width:2.2; stroke-linecap:round; stroke-linejoin:round; }
+  .ov-mini .ov-vessel-line { stroke:#81d4fa; stroke-width:4.6; }
+  .ov-vessel-ticks { fill:none; stroke:rgba(0,229,255,.6); stroke-width:1.6; }
+  .ov-fill { transition:transform .9s cubic-bezier(.22,.8,.3,1); }
+
+  .ov-quests { grid-column:1/-1; display:flex; flex-direction:column; gap:6px; padding:9px 12px; }
+  .ov-quest-list { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 16px) / 3); gap:8px; overflow-x:auto; }
+  .ov-quest { position:relative; min-width:0; display:flex; flex-direction:column; gap:3px; padding:7px 10px; border-left:3px solid var(--accent-primary); border-radius:4px; background:rgba(255,255,255,.05); cursor:pointer; }
+  .ov-quest:hover { background:rgba(0,229,255,.07); }
+  .ov-quest-top { display:flex; align-items:baseline; gap:8px; min-width:0; padding-right:20px; }
+  .ov-quest-title { color:#f3fbff; font-weight:700; }
+  .ov-quest-diff { flex:none; padding:1px 6px; border-radius:4px; background:#333; font-size:12px; }
+  .ov-quest-desc { color:var(--text-secondary); font-size:13.5px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  .ov-quest-reward { color:#ffd700; font-size:13px; }
+  .ov-quest-del { position:absolute; top:5px; right:6px; padding:0 6px; border:1px solid rgba(255,100,100,.4); border-radius:4px; background:rgba(255,100,100,.2); color:#ff6b6b; font-size:13px; line-height:16px; cursor:pointer; opacity:0; transition:opacity .15s; }
+  .ov-quest:hover .ov-quest-del, .ov-quest-del:focus-visible { opacity:1; }
+  .ov-quest-del:disabled { display:none; }
+
+  @container (max-width:1100px) {
+    .ov-grid { grid-template-columns:232px minmax(0,1fr) 232px; }
+    .ov-fam { grid-template-columns:150px minmax(0,1fr) 96px; column-gap:10px; row-gap:3px; align-content:center; }
+    .ov-fam > .ov-who { grid-row:span 2; }
+    .ov-fam > .ov-mood { grid-column:2/-1; -webkit-line-clamp:1; }
+    .ov-npc > .ov-who { grid-row:auto; }
+    .ov-npc > .ov-mood { grid-column:auto; -webkit-line-clamp:3; }
+    .ov-npc { grid-template-columns:200px minmax(0,1fr); }
+  }
+  @container (max-width:900px) {
+    .ov-grid { min-height:0; grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:none; }
+    .ov-world, .ov-quests, .ov-center { grid-column:1/-1; }
+    .ov-quest-list { grid-auto-flow:row; grid-auto-columns:auto; }
+  }
+`;
+function ovEl(tag, className = '', text) {
+    const element = document.createElement(tag);
+    if (className)
+        element.className = className;
+    if (text !== undefined)
+        element.textContent = text;
+    return element;
+}
+function ovGet(root, path) {
+    let value = root;
+    for (const part of path.split('.').filter(Boolean)) {
+        if (!isRecord(value))
+            return undefined;
+        value = value[part];
+    }
+    return tupleValue(value);
+}
+function ovNum(root, path) {
+    const raw = ovGet(root, path);
+    if (raw === null || raw === undefined || raw === '' || typeof raw === 'object')
+        return null;
+    const value = Number(raw);
+    return Number.isFinite(value) ? value : null;
+}
+function ovStr(root, path) {
+    const value = statusText(ovGet(root, path), '').trim();
+    return value === '???' ? '' : value;
+}
+function ovShown(value) {
+    if (value === null)
+        return '—';
+    return String(Number.isInteger(value) ? value : Math.round(value * 10) / 10);
+}
+function ovPct(current, maximum) {
+    if (current === null || maximum === null || maximum <= 0)
+        return 0;
+    return Math.max(0, Math.min(100, current / maximum * 100));
+}
+function ovNeedPct(value) {
+    return value === null ? 0 : Math.max(0, Math.min(100, value * 10));
+}
+const OV_NEED_WORDS = {
+    bladder: ['пусто', 'немного', 'заметно', 'сильно', 'на грани', 'предел'],
+    thirst: ['нет', 'лёгкая', 'заметная', 'сильная', 'на грани', 'предел'],
+    hunger: ['нет', 'лёгкий', 'заметный', 'сильный', 'на грани', 'предел'],
+    arousal: ['нейтрально', 'слабое', 'умеренное', 'сильное', 'на грани оргазма', 'порог'],
+};
+/** Preset bands: 0 | 1–3 | 4–6 | 7–8 | 9 | 10. */
+function ovBand(kind, value) {
+    if (value === null)
+        return '—';
+    const level = Math.round(Math.max(0, Math.min(10, value)));
+    const index = level === 0 ? 0 : level <= 3 ? 1 : level <= 6 ? 2 : level <= 8 ? 3 : level === 9 ? 4 : 5;
+    return OV_NEED_WORDS[kind][index];
+}
+function ovReserveBand(current, capacity) {
+    if (current === null || capacity === null || capacity <= 0)
+        return '—';
+    const ratio = current / capacity;
+    if (ratio >= 0.995)
+        return 'полный';
+    if (ratio >= 0.75)
+        return 'почти полный';
+    if (ratio >= 0.4)
+        return 'наполовину';
+    if (ratio >= 0.1)
+        return 'мало';
+    return 'пусто';
+}
+function ovFillAttrs(element, key, mode, pct) {
+    element.setAttribute('data-ov-key', key);
+    element.setAttribute('data-ov-mode', mode);
+    element.setAttribute('data-ov-pct', String(pct));
+}
+function ovApplyFill(element, pct) {
+    const mode = element.getAttribute('data-ov-mode');
+    const clamped = Math.max(0, Math.min(100, pct));
+    if (mode === 'v') {
+        const top = Number(element.getAttribute('data-ov-top')) || 0;
+        const bottom = Number(element.getAttribute('data-ov-bottom')) || 52;
+        element.style.transform = 'translateY(' + (top + (1 - clamped / 100) * (bottom - top)) + 'px)';
+    }
+    else if (mode === 'h') {
+        element.style.height = clamped + '%';
+    }
+    else {
+        element.style.width = clamped + '%';
+    }
+}
+function ovDefs() {
+    const holder = ovEl('div', 'ov-defs');
+    holder.setAttribute('aria-hidden', 'true');
+    let defs = '';
+    for (const kind of Object.keys(OV_SHAPES)) {
+        const [from, to] = OV_GRADIENTS[kind];
+        defs += '<clipPath id="ovc-' + kind + '">' + OV_SHAPES[kind].clip + '</clipPath>';
+        defs += '<linearGradient id="ovg-' + kind + '" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="' + from + '"/><stop offset="1" stop-color="' + to + '"/></linearGradient>';
+    }
+    holder.innerHTML = '<svg xmlns="' + OV_SVG_NS + '" width="0" height="0" focusable="false"><defs>' + defs + '</defs></svg>';
+    return holder;
+}
+function ovVessel(kind, key, pct, mini = false) {
+    const shape = OV_SHAPES[kind];
+    const holder = ovEl('span');
+    holder.style.display = 'contents';
+    holder.innerHTML = '<svg xmlns="' + OV_SVG_NS + '" class="ov-vessel' + (mini ? ' ov-mini' : '') + '" viewBox="0 0 52 52" aria-hidden="true" focusable="false">'
+        + '<g clip-path="url(#ovc-' + kind + ')"><rect class="ov-vessel-bg" width="52" height="52"/>'
+        + '<rect class="ov-fill" width="52" height="52" fill="url(#ovg-' + kind + ')" data-ov-top="' + shape.top + '" data-ov-bottom="' + shape.bottom + '"/></g>'
+        + '<g class="ov-vessel-line">' + shape.outline + '</g>' + (shape.extra ?? '') + '</svg>';
+    const fill = holder.querySelector('.ov-fill');
+    if (fill)
+        ovFillAttrs(fill, key, 'v', pct);
+    return holder;
+}
+function ovWorld(state) {
+    const card = ovEl('section', 'ov-card ov-world');
+    const timeRaw = ovStr(state.World, 'Time');
+    const comma = timeRaw.indexOf(',');
+    const time = comma > 0 ? timeRaw.slice(0, comma).trim() : timeRaw;
+    const era = comma > 0 ? timeRaw.slice(comma + 1).trim() : '';
+    card.appendChild(ovEl('span', 'ov-world-time', time || '—'));
+    const date = ovEl('span', '', ovStr(state.World, 'Date') || '—');
+    if (era) {
+        const eraElement = ovEl('span', 'ov-muted', ' · ' + era);
+        date.appendChild(eraElement);
+    }
+    card.appendChild(date);
+    card.appendChild(ovEl('span', 'ov-sep'));
+    card.appendChild(ovEl('span', '', ovStr(state.World, 'Weather') || '—'));
+    card.appendChild(ovEl('span', 'ov-sep'));
+    const location = ovEl('span', 'ov-world-loc ov-ellip', ovStr(state.World, 'Location') || '—');
+    location.title = location.textContent || '';
+    card.appendChild(location);
+    return card;
+}
+function ovCapsule(name, cls, key, current, maximum) {
+    const box = ovEl('div', 'ov-capsule');
+    const track = ovEl('div', 'ov-capsule-track');
+    const fill = ovEl('div', 'ov-capsule-fill ' + cls);
+    ovFillAttrs(fill, key, 'h', ovPct(current, maximum));
+    track.appendChild(fill);
+    const numbers = ovEl('div', 'ov-capsule-num', ovShown(current));
+    numbers.appendChild(ovEl('small', '', ovShown(maximum)));
+    box.append(track, numbers, ovEl('div', 'ov-capsule-name', name));
+    return box;
+}
+function ovHero(state, hooks) {
+    const main = state.Mainchar;
+    const card = ovEl('section', 'ov-card ov-hero');
+    const name = ovStr(main, 'Name') || 'Персонаж';
+    const id = ovEl('div', 'ov-id');
+    const avatar = ovEl('div', 'ov-avatar img-wrapper');
+    avatar.setAttribute('data-bind-fullpath', 'Mainchar.Image');
+    const image = ovEl('img', 'ov-avatar-img ff25-avatar-image');
+    image.setAttribute('data-bind-img', 'Mainchar.Image');
+    image.alt = '';
+    const placeholder = ovEl('div', 'ov-avatar-ph ff25-avatar-placeholder', name.slice(0, 1).toUpperCase());
+    const edit = ovEl('div', 'ov-avatar-edit img-edit-btn', '✎');
+    edit.setAttribute('data-save-root', 'Mainchar');
+    edit.setAttribute('data-save-leaf', 'Image');
+    edit.title = 'Сменить портрет';
+    avatar.append(image, placeholder, edit);
+    const text = ovEl('div');
+    text.style.minWidth = '0';
+    const nameRow = ovEl('div', 'ov-name-row');
+    const nameElement = ovEl('span', 'ov-name ov-ellip', name);
+    nameElement.title = name;
+    const info = ovEl('button', 'ov-info', 'i');
+    info.type = 'button';
+    info.title = 'Подробнее о персонаже';
+    info.addEventListener('click', () => {
+        const details = {};
+        const fields = [
+            ['Возраст', 'Age'], ['Пол', 'Gender'], ['Раса', 'Race'], ['Занятие', 'Occupation'],
+            ['Физ. атака', 'Physical_attack'], ['Физ. защита', 'Physical_defense'],
+            ['Маг. атака', 'Magic_attack'], ['Маг. защита', 'Magic_defense'], ['Маг. поддержка', 'Magic_assist'],
+        ];
+        for (const [label, path] of fields) {
+            const value = ovStr(main, path);
+            if (value)
+                details[label] = value;
+        }
+        hooks.showDetail(name, details);
+    });
+    nameRow.append(nameElement, info);
+    const sub = ovEl('div', 'ov-sub ov-ellip', 'LVL ' + ovShown(ovNum(main, 'Level')) + ' · EXP ' + ovShown(ovNum(main, 'Exp')) + ' · CORE ' + ovShown(ovNum(main, 'Core-points')));
+    text.append(nameRow, sub);
+    id.append(avatar, text);
+    const caps = ovEl('div', 'ov-caps');
+    caps.append(ovCapsule('HP', 'ov-hp', 'hp', ovNum(main, 'Hp_curr'), ovNum(main, 'Hp_max')), ovCapsule('MP', 'ov-mp', 'mp', ovNum(main, 'Mp_curr'), ovNum(main, 'Mp_max')), ovCapsule('ST', 'ov-st', 'st', ovNum(main, 'Sta_curr'), ovNum(main, 'Sta_max')));
+    const attrs = ovEl('div', 'ov-attrs');
+    const attrList = [
+        ['STR', 'Strength'], ['AGI', 'Agility'], ['CON', 'Constitution'],
+        ['INT', 'Intelligence'], ['WIS', 'Wisdom'], ['CHA', 'Charisma'],
+    ];
+    for (const [label, path] of attrList) {
+        const row = ovEl('div', 'ov-attr');
+        row.append(ovEl('span', '', label), ovEl('b', '', ovShown(ovNum(main, path))));
+        attrs.appendChild(row);
+    }
+    card.append(id, caps, attrs);
+    return card;
+}
+function ovKit(state) {
+    const main = state.Mainchar;
+    const card = ovEl('section', 'ov-card ov-kit');
+    const conditions = Object.values(asRecord(main.Conditions))
+        .filter(isRecord)
+        .filter(entry => statusText(entry.Status, 'active') !== 'resolved')
+        .map(entry => ({ state: statusText(entry.State, '').trim(), severity: statusText(entry.Severity, 'low'), cause: statusText(entry.Cause, '') }))
+        .filter(entry => entry.state);
+    const condLine = ovEl('div', 'ov-line');
+    condLine.appendChild(ovEl('span', 'ov-cap', 'Состояния'));
+    if (!conditions.length)
+        condLine.appendChild(ovEl('span', 'ov-muted', 'нет'));
+    for (const entry of conditions) {
+        const chip = ovEl('span', 'ov-cond sev-' + entry.severity, entry.state);
+        if (entry.cause)
+            chip.title = entry.cause;
+        condLine.appendChild(chip);
+    }
+    const worn = Object.values(asRecord(asRecord(main.Outfit).Worn))
+        .filter(isRecord)
+        .sort((a, b) => (OV_SLOT_ORDER[statusText(a.Slot, '')] ?? 9) - (OV_SLOT_ORDER[statusText(b.Slot, '')] ?? 9)
+        || (OV_LAYER_ORDER[statusText(a.Layer, '')] ?? 9) - (OV_LAYER_ORDER[statusText(b.Layer, '')] ?? 9))
+        .map(item => statusText(item.Name, '').trim())
+        .filter(Boolean);
+    const wornBox = ovEl('div', 'ov-col');
+    wornBox.style.gap = '3px';
+    wornBox.appendChild(ovEl('div', 'ov-cap', 'Надето'));
+    const list = ovEl('div', 'ov-list');
+    if (!worn.length)
+        list.appendChild(ovEl('span', 'ov-muted', 'ничего'));
+    for (const name of worn) {
+        const line = ovEl('span', 'ov-ellip', name);
+        line.title = name;
+        list.appendChild(line);
+    }
+    wornBox.appendChild(list);
+    wornBox.style.minHeight = '0';
+    card.append(condLine, wornBox);
+    return card;
+}
+function ovSceneNpcs(state) {
+    const scene = asRecord(asRecord(state.Narrative).Scene);
+    const npcs = asRecord(asRecord(state.Narrative).NPCs);
+    const ids = Array.isArray(scene.PresentNPCs) ? scene.PresentNPCs : [];
+    return ids.map(id => {
+        const npc = asRecord(npcs[String(id)]);
+        return {
+            name: statusText(npc.DisplayName ?? npc.Name, String(id)),
+            role: statusText(npc.Role, '').trim(),
+            where: statusText(npc.Location, '').trim(),
+        };
+    });
+}
+function ovShortRole(role) {
+    const head = role.split(/[;,(.]/)[0].trim();
+    return head.length > 32 ? head.slice(0, 31).trimEnd() + '…' : head;
+}
+function ovScene(state, npcs, withChips) {
+    const card = ovEl('section', 'ov-card ov-scene');
+    const scene = asRecord(asRecord(state.Narrative).Scene);
+    const focusLine = ovEl('div', 'ov-line');
+    focusLine.appendChild(ovEl('span', 'ov-cap', 'Сцена'));
+    const focusText = statusText(scene.Focus, '').trim();
+    const focus = ovEl('span', 'ov-focus ov-ellip', focusText || '—');
+    focus.title = focusText;
+    focusLine.appendChild(focus);
+    card.appendChild(focusLine);
+    if (withChips) {
+        const line = ovEl('div', 'ov-line');
+        line.appendChild(ovEl('span', 'ov-cap', 'В сцене'));
+        const chips = ovEl('div', 'ov-chips');
+        if (!npcs.length)
+            chips.appendChild(ovEl('span', 'ov-muted', 'никого'));
+        for (const npc of npcs) {
+            const chip = ovEl('span', 'ov-chip', npc.name);
+            const role = ovShortRole(npc.role);
+            if (role)
+                chip.appendChild(ovEl('span', '', ' · ' + role));
+            chip.title = [npc.name, npc.role, npc.where].filter(Boolean).join('\n');
+            chips.appendChild(chip);
+        }
+        line.appendChild(chips);
+        card.appendChild(line);
+    }
+    return card;
+}
+function ovFace(name, src, hooks) {
+    const face = ovEl('div', 'ov-face', name.slice(0, 1).toUpperCase());
+    if (src) {
+        const image = ovEl('img');
+        image.src = src;
+        image.alt = '';
+        image.addEventListener('click', event => { event.stopPropagation(); hooks.showImage(src); });
+        face.appendChild(image);
+    }
+    return face;
+}
+function ovBar(label, cls, key, current, maximum) {
+    const row = ovEl('div', 'ov-bar');
+    const track = ovEl('div', 'ov-bar-track');
+    const fill = ovEl('div', 'ov-bar-fill ' + cls);
+    ovFillAttrs(fill, key, 'w', ovPct(current, maximum));
+    track.appendChild(fill);
+    row.append(ovEl('span', '', label), track, ovEl('span', 'ov-bar-val', ovShown(current) + '/' + ovShown(maximum)));
+    return row;
+}
+function ovFamiliars(state, npcs, hooks) {
+    const card = ovEl('section', 'ov-card ov-fams');
+    const entries = Object.entries(asRecord(state.Familiar))
+        .filter(([, value]) => isRecord(value))
+        .map(([id, value]) => ({ id, member: value }))
+        .sort((a, b) => Number(ovGet(b.member, 'Is_present') === true) - Number(ovGet(a.member, 'Is_present') === true));
+    const head = ovEl('div', 'ov-head');
+    const list = ovEl('div', 'ov-fam-list');
+    if (!entries.length) {
+        head.appendChild(ovEl('span', '', 'В сцене · ' + npcs.length));
+        head.appendChild(ovEl('span', 'ov-head-note', 'фамильяров нет'));
+        if (!npcs.length)
+            list.appendChild(ovEl('div', 'ov-empty', 'Никого рядом.'));
+        for (const npc of npcs) {
+            const row = ovEl('div', 'ov-fam ov-npc');
+            const who = ovEl('div', 'ov-who');
+            const text = ovEl('div', 'ov-who-text');
+            text.append(ovEl('div', 'ov-who-name ov-ellip', npc.name));
+            const role = ovEl('div', 'ov-who-where ov-clamp2', npc.role || '—');
+            role.title = npc.role;
+            text.appendChild(role);
+            who.append(ovFace(npc.name, '', hooks), text);
+            const where = ovEl('div', 'ov-mood');
+            where.append(ovEl('span', '', 'Где: '), document.createTextNode(npc.where || '—'));
+            where.title = npc.where;
+            row.append(who, where);
+            list.appendChild(row);
+        }
+        card.append(head, list);
+        return card;
+    }
+    head.appendChild(ovEl('span', '', 'Фамильяры · ' + entries.length));
+    for (const { id, member } of entries) {
+        const name = statusText(member.Name, id);
+        const row = ovEl('div', 'ov-fam');
+        row.title = 'Открыть вкладку Familiars';
+        row.addEventListener('click', () => hooks.openFamiliars());
+        const who = ovEl('div', 'ov-who');
+        const text = ovEl('div', 'ov-who-text');
+        text.appendChild(ovEl('div', 'ov-who-name ov-ellip', name));
+        const location = ovStr(member, 'Location');
+        const present = ovGet(member, 'Is_present') === true;
+        const whereText = location && location !== 'Unspecified' ? location : present ? 'рядом' : '—';
+        const where = ovEl('div', 'ov-who-where ov-ellip', whereText);
+        where.title = whereText;
+        text.appendChild(where);
+        who.append(ovFace(name, hooks.imageFor('Familiar.' + id + '.Image'), hooks), text);
+        const bars = ovEl('div', 'ov-bars');
+        bars.append(ovBar('HP', 'bar-red', 'fam:' + id + ':hp', ovNum(member, 'Hp_curr'), ovNum(member, 'Hp_max')), ovBar('ST', 'bar-green', 'fam:' + id + ':st', ovNum(member, 'Sta_curr'), ovNum(member, 'Sta_max')), ovBar('MP', 'bar-blue', 'fam:' + id + ':mp', ovNum(member, 'Mp_curr'), ovNum(member, 'Mp_max')));
+        const needs = ovEl('div', 'ov-needs');
+        const needSpecs = [
+            ['bladder', 'Bladder', 'Пузырь'], ['thirst', 'Thirst', 'Жажда'],
+            ['hunger', 'Hunger', 'Голод'], ['arousal', 'Arousal', 'Возбуждение'],
+        ];
+        for (const [kind, field, label] of needSpecs) {
+            const value = ovNum(member, 'Physiology.' + field);
+            const need = ovEl('span', 'ov-need');
+            need.title = label + ': ' + ovShown(value);
+            need.append(ovVessel(kind, 'fam:' + id + ':' + kind, ovNeedPct(value), true), ovEl('span', '', ovShown(value)));
+            needs.appendChild(need);
+        }
+        const moods = Object.values(asRecord(member.MentalStates))
+            .filter(isRecord)
+            .filter(entry => statusText(entry.Status, 'active') !== 'resolved')
+            .map(entry => statusText(entry.State, '').trim())
+            .filter(Boolean);
+        const mood = ovEl('div', 'ov-mood');
+        mood.append(ovEl('span', '', 'Настрой: '), document.createTextNode(moods.join(', ') || '—'));
+        mood.title = moods.join(', ');
+        row.append(who, bars, needs, mood);
+        list.appendChild(row);
+    }
+    card.append(head, list);
+    return card;
+}
+function ovPhysRow(kind, label, band, pct, value) {
+    const row = ovEl('div', 'ov-phys-row');
+    const text = ovEl('div', 'ov-phys-text');
+    text.append(ovEl('div', 'ov-cap', label), ovEl('div', 'ov-phys-band ov-ellip', band));
+    row.append(ovVessel(kind, 'phys:' + kind, pct), text, value);
+    return row;
+}
+function ovNeedValue(value) {
+    return ovEl('b', 'ov-phys-num', value === null ? '—' : value.toFixed(1));
+}
+function ovPhysiology(state, hooks) {
+    const main = state.Mainchar;
+    const card = ovEl('section', 'ov-card ov-phys');
+    const head = ovEl('div', 'ov-head');
+    head.appendChild(ovEl('span', '', 'Physiology'));
+    const lastTime = ovStr(main, 'Physiology.LastPhysAt.Time');
+    if (lastTime) {
+        const note = ovEl('span', 'ov-head-note', lastTime);
+        note.title = 'Последний пересчёт: ' + [ovStr(main, 'Physiology.LastPhysAt.Date'), lastTime].filter(Boolean).join(', ');
+        head.appendChild(note);
+    }
+    card.appendChild(head);
+    const bladder = ovNum(main, 'Physiology.Bladder');
+    const thirst = ovNum(main, 'Physiology.Thirst');
+    const hunger = ovNum(main, 'Physiology.Hunger');
+    const arousal = ovNum(main, 'Physiology.Arousal');
+    const semen = ovNum(main, 'Physiology.Reproductive.SemenMl');
+    const capacity = ovNum(main, 'Physiology.Reproductive.SemenCapacityMl');
+    const reserveValue = ovEl('b', 'ov-phys-num ov-stack');
+    reserveValue.append(ovEl('span', '', ovShown(semen)), ovEl('small', '', 'из ' + ovShown(capacity) + ' мл'));
+    card.append(ovPhysRow('bladder', 'Пузырь', ovBand('bladder', bladder), ovNeedPct(bladder), ovNeedValue(bladder)), ovPhysRow('thirst', 'Жажда', ovBand('thirst', thirst), ovNeedPct(thirst), ovNeedValue(thirst)), ovPhysRow('hunger', 'Голод', ovBand('hunger', hunger), ovNeedPct(hunger), ovNeedValue(hunger)), ovPhysRow('reserve', 'Резерв', ovReserveBand(semen, capacity), ovPct(semen, capacity), reserveValue), ovPhysRow('arousal', 'Возбуждение', ovBand('arousal', arousal), ovNeedPct(arousal), ovNeedValue(arousal)));
+    const length = ovNum(state, 'Narrative.Scene.HPH.player.Penis.LengthCm');
+    const girth = ovNum(state, 'Narrative.Scene.HPH.player.Penis.GirthCm');
+    const buffs = Object.entries(asRecord(main.Buffs)).filter(([, value]) => isRecord(value));
+    if (length !== null || girth !== null || buffs.length) {
+        const body = ovEl('div', 'ov-body');
+        body.appendChild(ovEl('span', 'ov-cap', length !== null || girth !== null ? 'Тело' : 'Эффекты'));
+        if (length !== null) {
+            const item = ovEl('span');
+            item.append(ovEl('b', '', ovShown(length)), ovEl('span', 'ov-muted', ' см'));
+            body.appendChild(item);
+        }
+        if (girth !== null) {
+            const item = ovEl('span');
+            item.append(ovEl('b', '', ovShown(girth)), ovEl('span', 'ov-muted', ' см обхв.'));
+            body.appendChild(item);
+        }
+        if (buffs.length) {
+            const groups = new Map();
+            for (const [key] of buffs) {
+                const group = key.includes('_') ? key.split('_')[0] : key;
+                groups.set(group, (groups.get(group) ?? 0) + 1);
+            }
+            const parts = [...groups.entries()].map(([group, count]) => count > 1
+                ? group.toLowerCase() + ' ×' + count
+                : group.replace(/_+/g, ' '));
+            const shown = parts.slice(0, 2).join(', ') + (parts.length > 2 ? ' +' + (parts.length - 2) : '');
+            const button = ovEl('button', 'ov-buffs', shown);
+            button.type = 'button';
+            button.title = buffs.map(([key]) => key.replace(/_+/g, ' ')).join('\n');
+            const detail = {};
+            for (const [key, value] of buffs)
+                detail[key.replace(/_+/g, ' ')] = statusText(value.Desc, '');
+            button.addEventListener('click', () => hooks.showDetail('Эффекты', detail));
+            body.appendChild(button);
+        }
+        card.appendChild(body);
+    }
+    return card;
+}
+function ovQuests(state, hooks) {
+    const main = state.Mainchar;
+    const card = ovEl('section', 'ov-card ov-quests');
+    const quests = Object.entries(asRecord(main.Quests)).filter(([key, value]) => isRecord(value) && !key.startsWith('$'));
+    const head = ovEl('div', 'ov-head');
+    head.appendChild(ovEl('span', '', 'Current Quests · ' + quests.length));
+    card.appendChild(head);
+    if (!quests.length) {
+        head.classList.add('ov-head-solo');
+        head.appendChild(ovEl('span', 'ov-head-note', 'активных квестов нет'));
+        return card;
+    }
+    const list = ovEl('div', 'ov-quest-list');
+    for (const [key, raw] of quests) {
+        const quest = raw;
+        const title = statusText(quest.Name ?? quest.Title ?? quest.name, '').trim() || key.replace(/_+/g, ' ').trim();
+        const item = ovEl('div', 'ov-quest');
+        item.addEventListener('click', () => hooks.showDetail(title, quest));
+        const top = ovEl('div', 'ov-quest-top');
+        const titleElement = ovEl('span', 'ov-quest-title ov-ellip', title);
+        titleElement.title = title;
+        top.appendChild(titleElement);
+        const difficulty = statusText(quest.Difficulty, '').trim();
+        if (difficulty)
+            top.appendChild(ovEl('span', 'ov-quest-diff', difficulty));
+        item.appendChild(top);
+        const desc = statusText(quest.Desc ?? quest.Description, '').trim();
+        if (desc)
+            item.appendChild(ovEl('div', 'ov-quest-desc', desc));
+        const reward = statusText(quest.Reward, '').trim();
+        if (reward && !/^[—–-]+$/.test(reward)) {
+            const rewardElement = ovEl('div', 'ov-quest-reward ov-ellip', '🏆 ' + reward);
+            rewardElement.title = reward;
+            item.appendChild(rewardElement);
+        }
+        const remove = ovEl('button', 'ov-quest-del', '×');
+        remove.type = 'button';
+        remove.title = 'Удалить квест';
+        remove.disabled = hooks.mutationDisabled;
+        remove.addEventListener('click', event => { event.stopPropagation(); hooks.deleteQuest(key, title); });
+        item.appendChild(remove);
+        list.appendChild(item);
+    }
+    card.appendChild(list);
+    return card;
+}
+/** Replaces the Overview tab's content. Call before image binding. */
+export function renderOverview(tab, state, hooks) {
+    const npcs = ovSceneNpcs(state);
+    const hasFamiliars = Object.values(asRecord(state.Familiar)).some(isRecord);
+    const grid = ovEl('div', 'ov-grid');
+    const left = ovEl('div', 'ov-col');
+    left.append(ovHero(state, hooks), ovKit(state));
+    const center = ovEl('div', 'ov-col ov-center');
+    center.append(ovScene(state, npcs, hasFamiliars), ovFamiliars(state, npcs, hooks));
+    grid.append(ovWorld(state), left, center, ovPhysiology(state, hooks), ovQuests(state, hooks));
+    tab.replaceChildren(ovDefs(), grid);
+    const fills = Array.from(tab.querySelectorAll('[data-ov-key]'));
+    for (const fill of fills)
+        ovApplyFill(fill, ovLastFill.get(fill.getAttribute('data-ov-key') || '') ?? 0);
+    const settle = () => {
+        for (const fill of fills) {
+            const key = fill.getAttribute('data-ov-key') || '';
+            const pct = Number(fill.getAttribute('data-ov-pct')) || 0;
+            ovApplyFill(fill, pct);
+            ovLastFill.set(key, pct);
+        }
+    };
+    if (typeof requestAnimationFrame === 'function')
+        requestAnimationFrame(() => requestAnimationFrame(settle));
+    else
+        settle();
+}
+
 // ---- bundled from dist/src/lumi/statusmenu-legacy-view.js ----
 const TAB_IDS = {
     overview: 'tab-tab-1',
@@ -1067,26 +1759,6 @@ const STATUS_LAYOUT_CSS = `
   .tab-nav { flex:0 0 auto; }
   .tab-btn { padding:10px 17px; white-space:nowrap; }
   .tab-content { flex:1 1 auto; height:auto; min-height:0; scrollbar-gutter:stable; }
-  .ff25-grid { grid-template-columns:minmax(245px,29%) minmax(0,1fr); grid-template-areas:"left right" "quests quests"; }
-  .ff25-left { grid-template-columns:minmax(0,1fr); grid-template-rows:auto 1fr; gap:10px; }
-  .ff25-right { grid-template-rows:auto 1fr; gap:10px; }
-  .ff25-lower { grid-template-columns:minmax(0,1fr) minmax(330px,1fr); gap:10px; }
-  .ff25-card { padding:10px; }
-  .ff25-title { padding-bottom:5px; margin-bottom:7px; }
-  .ff25-stat-list { min-height:104px; }
-  .ff25-world .ff25-row { padding:5px 0; }
-  .ff25-character .ff25-rows { flex:0 0 auto; justify-content:flex-start; }
-  .ff25-row { font-size:15px; line-height:1.35; padding:6px 0; }
-  .ff25-avatar-shell { width:min(100%,270px); }
-  .ff25-avatar-image,.ff25-avatar-placeholder { height:auto; aspect-ratio:3/4; max-height:none; object-fit:contain; }
-  .ff25-phys-layout { width:100%; }
-  .ff25-phys-orb { width:112px; height:112px; }
-  .ff25-phys-meter,.ff25-phys-dims { width:76px; height:112px; }
-  .ff25-phys-dim { flex-wrap:wrap; }
-  .ff25-phys-dim strong { font-size:18px; }
-  .ff25-phys-row { grid-template-columns:112px 76px 76px; justify-content:center; gap:14px; padding-left:0; }
-  .ff25-phys-copy,.ff25-phys-meter-copy { text-shadow:0 1px 2px #00141d,0 0 4px #00141d; }
-  .ff25-phys-copy strong,.ff25-phys-unit,.ff25-phys-meter-value { background:rgba(0,20,32,.72); border-radius:4px; padding:2px 4px; }
   .ffmvu-familiar-sheet { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:8px; width:100%; min-width:0; align-items:start; }
   .ffmvu-familiar-sheet>.prop-row-wrapper { width:auto!important; min-width:0; padding:0; }
   .ffmvu-familiar-full { grid-column:1/-1; }
@@ -1116,24 +1788,12 @@ const STATUS_LAYOUT_CSS = `
   .ffmvu-interior-text { font-size:15px; line-height:1.45; }
   .ffmvu-interior-action { font-size:12px; min-height:26px; padding:3px 6px; align-self:start; }
   @container (max-width:1000px) {
-    .ff25-grid { grid-template-columns:minmax(200px,27%) minmax(0,1fr); }
-    .ff25-lower { grid-template-columns:minmax(0,1fr); }
-    .ff25-phys-layout { width:min(100%,340px); }
     .ffmvu-familiar-sheet { grid-template-columns:minmax(0,1fr) minmax(0,3fr); }
     .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { gap:2px 8px; }
     .ffmvu-familiar-basic-col .ffmvu-familiar-combat { grid-column:span 5; }
     .ffmvu-familiar-aux { grid-template-columns:1fr; }
   }
-  @container (max-width:400px) {
-    .ff25-phys-row { grid-template-columns:96px 64px 64px; gap:10px; }
-    .ff25-phys-orb { width:96px; height:96px; }
-    .ff25-phys-meter,.ff25-phys-dims { width:64px; height:96px; }
-  }
   @container (max-width:650px) {
-    .ff25-grid { grid-template-columns:1fr; grid-template-areas:"left" "right" "quests"; }
-    .ff25-left { grid-template-columns:minmax(0,1fr); grid-template-rows:auto; }
-    .ff25-right { grid-template-rows:auto; }
-    .ff25-avatar-shell { width:min(75%,240px); }
     .ffmvu-familiar-sheet { grid-template-columns:minmax(0,1fr); }
     .ffmvu-familiar-sheet>.ffmvu-familiar-portrait-col { width:min(70%,240px)!important; justify-self:center; }
     .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { grid-template-columns:repeat(2,minmax(0,1fr)); }
@@ -1168,20 +1828,13 @@ function shadowCss() {
         + '.ve-snapshot-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 0 auto;padding:2px 0 0;}'
         + '.ve-snapshot-note{flex:1;min-width:0;color:var(--text-secondary);font-size:.76em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'
         + '.ve-snapshot-layout>.ve-shell{flex:1 1 auto;height:auto;min-height:0;}'
-        + '.ff25-phys-layout{width:min(100%,357px);margin:0 auto;display:grid;grid-template-rows:1fr 1fr;gap:8px;min-height:272px;flex:0 0 auto;}'
-        + '.ff25-phys-row{display:grid;grid-template-columns:112px 76px 76px;justify-content:start;align-items:center;gap:18px;padding-left:3px;}'
-        + '.ff25-phys-orb{position:relative;isolation:isolate;width:112px;height:112px;overflow:hidden;display:grid;place-items:center;border:1px solid var(--accent-primary);border-radius:50%;background:#052938;}'
-        + '.ff25-phys-orb-fill,.ff25-phys-meter-fill{position:absolute;z-index:-1;inset:auto 0 0;height:0;transition:height .3s ease;opacity:.82;}'
-        + '.ff25-phys-bladder{background:linear-gradient(180deg,#f4d66e,#d9aa31);}.ff25-phys-semen{background:linear-gradient(180deg,#fff,#dce9ed);}'
-        + '.ff25-phys-copy{display:grid;gap:3px;text-align:center;text-shadow:0 1px 2px #00141d;}.ff25-phys-label{color:var(--text-secondary);font-size:12px;font-weight:700;letter-spacing:0;}.ff25-phys-value{color:#f3fbff;font:700 20px/1.1 ui-monospace,SFMono-Regular,Consolas,monospace;}.ff25-phys-unit{color:#c4e7f0;font-size:11px;}'
-        + '.ff25-phys-meter{position:relative;isolation:isolate;width:76px;height:112px;overflow:hidden;border:1px solid rgba(0,229,255,.65);border-radius:21px;background:#052938;}.ff25-phys-meter-copy{position:absolute;inset:0;z-index:1;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:13px 3px;text-align:center;text-shadow:0 1px 2px #00141d;}.ff25-phys-meter-value{color:#f3fbff;font:700 22px/1 ui-monospace,SFMono-Regular,Consolas,monospace;}.ff25-phys-hunger{background:linear-gradient(180deg,#ffe082,#fab025);}.ff25-phys-thirst{background:linear-gradient(180deg,#82b1ff,#4272f5);}.ff25-phys-arousal{background:linear-gradient(180deg,#ff80ab,#fc8bd5);}'
-        + '.ff25-phys-dims{width:76px;height:112px;overflow:hidden;border:1px solid rgba(0,229,255,.65);border-radius:21px;background:#052938;display:grid;grid-template-rows:1fr 1fr;}.ff25-phys-dim{display:flex;align-items:center;justify-content:center;gap:2px;text-align:center;}.ff25-phys-dim+.ff25-phys-dim{border-top:1px solid var(--border-color);}.ff25-phys-dim b{color:var(--accent-primary);font-size:14px;}.ff25-phys-dim strong{color:#f3fbff;font:700 20px/1 ui-monospace,SFMono-Regular,Consolas,monospace;}.ff25-phys-dim small{color:#c4e7f0;font-size:11px;}'
         + '.ffmvu-familiar-portrait-col>.grid-group-card,.ffmvu-familiar-basic-col>.grid-group-card{height:100%;}.ffmvu-familiar-portrait-col>.grid-group-card{display:flex;flex-direction:column;}.ffmvu-familiar-portrait-col>.grid-group-card>.grid-group-content{flex:1;align-items:stretch;}.ffmvu-familiar-portrait-col .img-wrapper{height:100%;}.ffmvu-familiar-portrait-col .avatar-img{height:100%!important;max-height:306px;object-fit:contain;}'
         + '.ffmvu-familiar-aux-wrap{padding-top:4px!important;padding-bottom:4px!important;}.ffmvu-familiar-aux{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;}.ffmvu-familiar-aux-box{min-width:0;padding:6px;border:1px solid rgba(0,229,255,.18);border-radius:4px;background:rgba(0,0,0,.16);}.ffmvu-familiar-mini-title{font-size:.82em;font-weight:700;color:var(--accent-primary);padding-bottom:3px;margin-bottom:4px;border-bottom:1px solid rgba(0,229,255,.2);}.ffmvu-familiar-fields{display:flex;flex-wrap:wrap;margin:0 -4px;}'
         + '.ffmvu-familiar-phys-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px;}.ffmvu-familiar-phys-item{min-width:0;}.ffmvu-familiar-phys-head{display:flex;justify-content:space-between;gap:5px;margin-bottom:3px;color:var(--text-secondary);font-size:.78em;}.ffmvu-familiar-phys-head strong{color:var(--text-primary);font-weight:600;}.ffmvu-familiar-phys-item .stat-bar-track{height:7px;}'
         + '.ffmvu-familiar-full{width:100%!important;flex:1 0 100%!important;padding-top:5px!important;}.ffmvu-familiar-interior{display:grid;}.ffmvu-interior-row{display:grid;grid-template-columns:135px minmax(0,1fr);gap:12px;padding:6px 4px;border-bottom:1px dashed rgba(255,255,255,.12);}.ffmvu-interior-row:last-child{border-bottom:0;}.ffmvu-interior-label{color:var(--text-secondary);font-weight:700;}.ffmvu-interior-stack{display:grid;gap:4px;min-width:0;}.ffmvu-interior-entry{display:flex;align-items:flex-start;gap:6px;min-width:0;}.ffmvu-interior-text{flex:1;min-width:0;color:var(--text-primary);overflow-wrap:anywhere;}.ffmvu-interior-action{flex:0 0 auto;background:transparent;border:1px solid rgba(0,229,255,.28);border-radius:3px;color:var(--text-secondary);padding:1px 5px;font:inherit;font-size:.7em;cursor:pointer;}.ffmvu-interior-action:disabled{opacity:.4;cursor:not-allowed;}.ffmvu-interior-lock{color:#9aaab2;font-style:italic;}'
-        + '@media(max-width:720px){.ff25-phys-layout{min-height:auto;gap:8px;}.ff25-phys-row{grid-template-columns:104px 70px 70px;gap:14px;padding-left:2px;}.ff25-phys-orb{width:104px;height:104px;}.ff25-phys-meter,.ff25-phys-dims{width:70px;height:104px;}.ffmvu-familiar-aux{grid-template-columns:1fr;}.ffmvu-interior-row{grid-template-columns:110px minmax(0,1fr);}}'
+        + '@media(max-width:720px){.ffmvu-familiar-aux{grid-template-columns:1fr;}.ffmvu-interior-row{grid-template-columns:110px minmax(0,1fr);}}'
         + STATUS_LAYOUT_CSS
+        + OVERVIEW_CSS
         + VARIABLES_EDITOR_CSS;
 }
 function bindValues(root, data) {
@@ -1234,94 +1887,6 @@ function bindValues(root, data) {
             element.style.display = 'block';
         }
     });
-}
-function bindOverview(root, state) {
-    const conditionsValue = root.querySelector('[data-ff25-conditions]');
-    const conditionsRow = conditionsValue?.closest('.ff25-row');
-    const conditions = Object.values(record(state.Mainchar.Conditions));
-    if (conditionsValue) {
-        conditionsValue.textContent = conditions.length
-            ? conditions.map(value => statusText(record(value).State, '')).filter(Boolean).join(' · ')
-            : '—';
-    }
-    const conditionsLabel = conditionsRow?.querySelector('.ff25-label');
-    if (conditionsLabel)
-        conditionsLabel.textContent = 'Conditions';
-    root.querySelectorAll('[data-ff25-cur]').forEach(row => {
-        const current = numberAt(state, row.getAttribute('data-ff25-cur') || '');
-        const maximum = numberAt(state, row.getAttribute('data-ff25-max') || '');
-        const currentElement = row.querySelector('.ff25-stat-current');
-        const maximumElement = row.querySelector('.ff25-stat-max');
-        const fill = row.querySelector('.ff25-stat-fill');
-        if (currentElement)
-            currentElement.textContent = shownNumber(current);
-        if (maximumElement)
-            maximumElement.textContent = shownNumber(maximum);
-        if (fill) {
-            const pct = current !== null && maximum !== null && maximum > 0 ? Math.max(0, Math.min(100, current / maximum * 100)) : 0;
-            fill.style.height = pct + '%';
-        }
-    });
-    const avatar = root.querySelector('.ff25-avatar-image');
-    const placeholder = root.querySelector('.ff25-avatar-placeholder');
-    if (placeholder)
-        placeholder.style.display = avatar && avatar.style.display === 'block' ? 'none' : 'flex';
-    const hphElement = root.getElementById('ff25-hph');
-    const lower = root.getElementById('ff25-lower');
-    const hphTitle = hphElement?.querySelector('.ff25-title');
-    const layout = hphElement?.querySelector('.ff25-hph-layout');
-    if (hphElement)
-        hphElement.style.display = '';
-    if (hphTitle)
-        hphTitle.textContent = 'Physiology';
-    if (lower)
-        lower.classList.remove('ff25-no-hph');
-    if (layout) {
-        layout.className = 'ff25-hph-layout ff25-phys-layout';
-        layout.innerHTML = [
-            '<div class="ff25-phys-row">',
-            '<div class="ff25-phys-orb"><div class="ff25-phys-orb-fill ff25-phys-bladder" id="ff25-bladder-fill"></div><div class="ff25-phys-copy"><span class="ff25-phys-label">BLADDER</span><strong class="ff25-phys-value" id="ff25-bladder-value">—</strong></div></div>',
-            '<div class="ff25-phys-meter"><div class="ff25-phys-meter-fill ff25-phys-hunger" id="ff25-hunger-fill"></div><div class="ff25-phys-meter-copy"><span class="ff25-phys-label">HUNGER</span><strong class="ff25-phys-meter-value" id="ff25-hunger-value">—</strong></div></div>',
-            '<div class="ff25-phys-meter"><div class="ff25-phys-meter-fill ff25-phys-thirst" id="ff25-thirst-fill"></div><div class="ff25-phys-meter-copy"><span class="ff25-phys-label">THIRST</span><strong class="ff25-phys-meter-value" id="ff25-thirst-value">—</strong></div></div>',
-            '</div>',
-            '<div class="ff25-phys-row">',
-            '<div class="ff25-phys-orb"><div class="ff25-phys-orb-fill ff25-phys-semen" id="ff25-semen-fill"></div><div class="ff25-phys-copy"><span class="ff25-phys-label">SEMEN</span><strong class="ff25-phys-value" id="ff25-semen-value">—</strong><span class="ff25-phys-unit">ml</span></div></div>',
-            '<div class="ff25-phys-meter"><div class="ff25-phys-meter-fill ff25-phys-arousal" id="ff25-arousal-fill"></div><div class="ff25-phys-meter-copy"><span class="ff25-phys-label">AROUSAL</span><strong class="ff25-phys-meter-value" id="ff25-arousal-value">—</strong></div></div>',
-            '<div class="ff25-phys-dims" aria-label="Dimensions"><div class="ff25-phys-dim"><b>L:</b><strong id="ff25-length-value">—</strong><small>cm</small></div><div class="ff25-phys-dim"><b>G:</b><strong id="ff25-girth-value">—</strong><small>cm</small></div></div>',
-            '</div>',
-        ].join('');
-    }
-    const clamp10 = (value) => value === null ? 0 : Math.max(0, Math.min(10, value));
-    const bladder = numberAt(state, 'Mainchar.Physiology.Bladder');
-    const hunger = numberAt(state, 'Mainchar.Physiology.Hunger');
-    const thirst = numberAt(state, 'Mainchar.Physiology.Thirst');
-    const arousal = numberAt(state, 'Mainchar.Physiology.Arousal');
-    const semen = numberAt(state, 'Mainchar.Physiology.Reproductive.SemenMl');
-    const semenMax = numberAt(state, 'Mainchar.Physiology.Reproductive.SemenCapacityMl');
-    const length = numberAt(state, 'Narrative.Scene.HPH.player.Penis.LengthCm');
-    const girth = numberAt(state, 'Narrative.Scene.HPH.player.Penis.GirthCm');
-    const write = (id, value) => {
-        const element = root.getElementById(id);
-        if (element)
-            element.textContent = shownNumber(value);
-    };
-    const setHeight = (id, pct) => {
-        const element = root.getElementById(id);
-        if (element)
-            element.style.height = Math.max(0, Math.min(100, pct)) + '%';
-    };
-    setHeight('ff25-bladder-fill', clamp10(bladder) * 10);
-    setHeight('ff25-hunger-fill', clamp10(hunger) * 10);
-    setHeight('ff25-thirst-fill', clamp10(thirst) * 10);
-    setHeight('ff25-arousal-fill', clamp10(arousal) * 10);
-    setHeight('ff25-semen-fill', semen !== null && semenMax !== null && semenMax > 0 ? semen / semenMax * 100 : 0);
-    write('ff25-bladder-value', bladder);
-    write('ff25-hunger-value', hunger);
-    write('ff25-thirst-value', thirst);
-    write('ff25-arousal-value', arousal);
-    write('ff25-semen-value', semen);
-    write('ff25-length-value', length);
-    write('ff25-girth-value', girth);
 }
 function showImage(root, src) {
     if (!src || src === PLACEHOLDER_IMAGE)
@@ -2652,9 +3217,32 @@ export function renderLegacyStatusMenu(options) {
     style.textContent = shadowCss();
     const body = document.createElement('div');
     body.className = 'status-body';
-    body.innerHTML = LEGACY_STATUS_BODY_HTML.replace('Mental State</span><span class="ff25-value" data-bind-val="Mainchar.Mental_state">', 'Conditions</span><span class="ff25-value" data-ff25-conditions>');
+    body.innerHTML = LEGACY_STATUS_BODY_HTML;
     shadow.append(style, body);
     installVariablesTab(shadow, options);
+    const overviewTab = shadow.getElementById(TAB_IDS.overview);
+    if (overviewTab) {
+        renderOverview(overviewTab, options.state, {
+            mutationDisabled: options.mutationDisabled,
+            showDetail: (title, value) => showDetail(shadow, title, value),
+            showImage: src => showImage(shadow, src),
+            imageFor: path => readLocalImage(path) || statusText(getPath(options.state, path), ''),
+            deleteQuest: (key, title) => {
+                if (options.mutationDisabled)
+                    return;
+                const path = statusLegacyDeletePath({ kind: 'player' }, 'Quests', key);
+                if (!path) {
+                    options.onUnsupported('Quest delete is not mapped to a typed intent.');
+                    return;
+                }
+                if (window.confirm('Удалить «' + title + '»?'))
+                    options.onIntent({ type: 'variable.delete', path });
+            },
+            openFamiliars: () => {
+                shadow.querySelectorAll('.tab-nav > .tab-btn')[TAB_ORDER.indexOf('familiars')]?.click();
+            },
+        });
+    }
     shadow.querySelectorAll('[onclick]').forEach(element => element.removeAttribute('onclick'));
     bindValues(shadow, options.state);
     const player = { kind: 'player' };
@@ -2672,7 +3260,6 @@ export function renderLegacyStatusMenu(options) {
     renderFamiliars(shadow, options);
     renderWardrobe(shadow, options);
     renderFfState(shadow, options.state);
-    bindOverview(shadow, options.state);
     wireImages(shadow, options.state, options.onIntent, options.mutationDisabled, options.onUnsupported);
     wireCollapsibles(shadow);
     selectInitialTab(shadow, options);
