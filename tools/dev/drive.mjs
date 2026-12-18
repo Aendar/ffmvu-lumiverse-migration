@@ -1,0 +1,11 @@
+import { chromium } from 'playwright-core';
+import fs from 'node:fs';
+const steps = process.argv[2]; const out = process.argv[3] || 'out.png';
+const ctx = await chromium.launchPersistentContext('/home/claude/scratch/chrome-profile', { executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'], viewport: { width: 1400, height: 900 } });
+const p = ctx.pages()[0] ?? await ctx.newPage();
+p.on('pageerror', e => console.log('PAGEERR', e.message));
+const pw = fs.readFileSync('/home/claude/scratch/.lumi_pw','utf8').trim();
+const mod = await import(steps);
+await mod.default(p, { pw });
+await p.screenshot({ path: out });
+await ctx.close(); console.log('shot', out);

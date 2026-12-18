@@ -1,0 +1,58 @@
+# Локальная проверка в живом Lumiverse (для Claude в облачной сессии)
+
+Скрипты, которыми проверялась работа в чате до 18.12.2026. Пути в них жёсткие: `/home/claude/scratch` (рабочая папка), `/home/claude/ext/lumiverse` (Lumiverse), `/home/claude/ffmvu-lumiverse-migration` (этот репозиторий), `/home/claude/packet` (пакет владельца). Проще всего воспроизвести эту раскладку, чем переписывать пути.
+
+## 1. Поднять Lumiverse (один раз за сессию)
+
+```bash
+mkdir -p /home/claude/ext /home/claude/scratch
+git clone https://github.com/prolix-oc/Lumiverse /home/claude/ext/lumiverse   # проверялось на d60addb (v1.2.5), bun 1.4.4
+cd /home/claude/ext/lumiverse && bun install
+# фронтенд: если в frontend/dist нет сборки — (cd frontend && bun install && bun run build)
+bun run setup   # мастер первого запуска: владелец tester и пароль (см. README Lumiverse → Manual setup)
+echo '<тот же пароль>' > /home/claude/scratch/.lumi_pw   # не коммитить
+cp -r /home/claude/ffmvu-lumiverse-migration/tools/dev/* /home/claude/scratch/
+cd /home/claude/scratch && npm i playwright-core   # браузер: /usr/bin/google-chrome
+```
+
+Дальше Lumiverse запускается `bash start-lumi.sh` (порт 7860, лог `lumi.log`).
+
+## 2. Поставить расширение и завести тестовый чат
+
+```bash
+node drive.mjs ./steps/s_login.mjs     # вход tester, профиль браузера в chrome-profile/
+node drive.mjs ./steps/s_install.mjs   # ставит расширение с GitHub и выдаёт права
+node drive.mjs ./steps/s_setup.mjs     # персонаж «Рассказчик» + чат → ids.json
+```
+
+Стейт в чат: перетащить снапшот владельца на панель (так делает `steps/s_import.mjs`) или открыть Variables → импорт. Снапшот — `state/FFMVU_Portable_Snapshot_turn_7_Clean_Scene_v2.json` из пакета `FFMVU_v046_Migration_Packet_2026-09-24.zip`, который владелец прикладывает к чату. Пакет в репозиторий не кладём: там лог личной RP.
+
+## 3. Цикл правки
+
+```bash
+cd /home/claude/ffmvu-lumiverse-migration && npm test      # tsc + сборка dist + все фазы тестов
+bash /home/claude/scratch/deploy.sh                         # копирует dist в установленное расширение и перезапускает его
+cd /home/claude/scratch && VW=1290 CLIP=ov.png node drive.mjs ./steps/s_ov4.mjs page.png   # Overview как у владельца
+```
+
+- `VW=1290` + высота панели 690 дают окно StatusMenu 1232×690 — ровно как на экране владельца. `s_ov4.mjs` печатает размеры вкладки (`client` 1215×751 внутренних px) и `scrollH`: если `scrollH > client[1]`, что-то не влезло.
+- После `deploy.sh` всегда открывать скриншот и смотреть глазами.
+- Остальные `steps/*.mjs` — готовые сценарии прошлых проверок: `s_tabs` (все вкладки подряд), `s_equip*` (экипировка), `s_user` (гардероб снять/надеть), `s_edit`/`s_ve*` (редактор переменных), `s_fork` (ветка чата), `s_recover` (сломать чат сообщением в обход расширения и восстановить), `s_import` (экспорт/импорт снапшота), `s_toast*`, `s_overlay`. Часть может устареть вместе с интерфейсом — читать перед запуском.
+
+## 4. Быстрый стенд без Lumiverse (`harness/`)
+
+Рисует `renderLegacyStatusMenu` из `dist/` с подставленным стейтом — удобно для пустых и переполненных случаев.
+
+```bash
+mkdir -p /home/claude/scratch/hroot /home/claude/scratch/harness
+cp harness/index.html /home/claude/scratch/harness/
+python3 -I harness/make_states.py <снапшот.json> /home/claude/scratch/harness   # state_real.json и state_full.json
+ln -sfn /home/claude/ffmvu-lumiverse-migration /home/claude/scratch/hroot/repo
+ln -sfn /home/claude/scratch/harness /home/claude/scratch/hroot/h
+(cd /home/claude/scratch/hroot && nohup python3 -m http.server 8811 --bind 127.0.0.1 >/tmp/h.log 2>&1 &)
+cd /home/claude/scratch && node hshot.mjs state_full h_full.png        # 1232×680, как хост в Lumiverse
+node hshot.mjs state_full h_short.png 1232 540                       # низкая панель
+node hint.mjs                                                        # клики: (i), квест, ×, баффы, строка фамильяра
+```
+
+Стенд — для черновой проверки. Финальная проверка — всегда в Lumiverse.

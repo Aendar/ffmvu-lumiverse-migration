@@ -1,0 +1,6 @@
+#!/bin/bash
+cd /home/claude/ext/lumiverse
+export PATH=/home/claude/scratch/node_modules/.bin:$PATH
+if curl -s -o /dev/null http://127.0.0.1:7860/; then echo already; exit 0; fi
+LUMIVERSE_HOST=127.0.0.1 nohup bun run src/index.ts > /home/claude/scratch/lumi.log 2>&1 &
+for i in $(seq 1 40); do sleep 1; curl -s -o /dev/null http://127.0.0.1:7860/ && { echo up; exit 0; }; done; echo fail

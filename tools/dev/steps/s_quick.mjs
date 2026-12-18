@@ -1,0 +1,28 @@
+import fs from 'node:fs';
+export default async (p) => {
+  const { chatId } = JSON.parse(fs.readFileSync('/home/claude/scratch/ids.json','utf8'));
+  p.on('dialog', d => { console.log('DIALOG!', d.message().slice(0,100)); d.accept(); });
+  await p.setViewportSize({ width: 1300, height: 900 });
+  await p.goto('http://127.0.0.1:7860/chat/' + chatId, { waitUntil: 'networkidle' }); await p.waitForTimeout(2000);
+  await p.locator('button[title="FF + MVU StatusMenu"]').click(); await p.waitForTimeout(1500);
+  const panel = p.locator('.ffsm-app');
+  await p.getByText('Wardrobe', { exact: true }).first().click(); await p.waitForTimeout(400);
+  const t0 = Date.now();
+  await p.locator('button', { hasText: 'Снять' }).first().click();
+  await p.waitForTimeout(150); await panel.screenshot({ path: 'q_busy.png' });
+  await p.locator('.ffsm-toast-ok').waitFor({ timeout: 10000 }); console.log('take-off roundtrip ms', Date.now() - t0);
+  await panel.screenshot({ path: 'q_ok.png' });
+  console.log('wardrobe column still says надета:', await p.locator('.outfit-item-state', { hasText: 'надета' }).count(), '(worn items legitimately keep it)');
+  await p.locator('button', { hasText: 'Надеть' }).first().click(); await p.locator('.ffsm-toast-ok').waitFor({ timeout: 10000 });
+  await p.getByText('Equipments', { exact: true }).first().click(); await p.waitForTimeout(400);
+  console.log('equipment title by name:', await p.locator('text=Тёмный двуручный меч из гланмордонской стали').count(), '| raw key shown:', await p.locator('text=Меч_гланмордонский').count());
+  await p.getByText('Others', { exact: true }).first().click(); await p.waitForTimeout(400);
+  console.log('buff title humanized:', await p.locator('text=Кремнёвка секреция и рельеф').count());
+  await p.getByText('Variables', { exact: true }).first().click(); await p.waitForTimeout(400);
+  await p.locator('button', { hasText: /^Edit$/ }).nth(3).click(); await p.waitForTimeout(300);
+  await p.locator('button', { hasText: /^Save$/ }).first().click(); await p.waitForTimeout(800);
+  console.log('unchanged save -> error toast:', await p.locator('.ffsm-toast-error').count());
+  const dl = p.waitForEvent('download', { timeout: 8000 }).catch(() => null);
+  await p.locator('button', { hasText: 'Download JSON' }).click();
+  const d = await dl; console.log('export file:', d ? d.suggestedFilename() : 'none');
+};

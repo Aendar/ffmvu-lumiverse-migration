@@ -1,0 +1,14 @@
+import { chromium } from 'playwright-core';
+const [,, s = 'state_real', out = 'h.png', w = '1232', h = '680'] = process.argv;
+const b = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox'] });
+const p = await b.newPage({ viewport: { width: 1250, height: 700 } });
+p.on('console', m => console.log('CONSOLE', m.text()));
+p.on('pageerror', e => console.log('PAGEERR', e.message));
+await p.goto('http://127.0.0.1:8811/h/index.html?s=' + s);
+await p.evaluate(([w, h]) => { const el = document.getElementById('wrap'); el.style.width = w + 'px'; el.style.height = h + 'px'; }, [w, h]);
+await p.waitForFunction(() => window.__done);
+await p.waitForTimeout(1500);
+const info = await p.evaluate(() => { const sh = document.querySelector('.ffsm-legacy-host').shadowRoot; const t = sh.querySelector('.tab-content.active'); return { client: [t.clientWidth, t.clientHeight], scrollH: t.scrollHeight }; });
+console.log(JSON.stringify(info));
+await p.locator('#wrap').screenshot({ path: out });
+await b.close();
