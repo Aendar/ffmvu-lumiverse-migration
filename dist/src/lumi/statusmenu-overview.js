@@ -1,5 +1,5 @@
 import { asRecord, isRecord, tupleValue } from '../shared/domain/value-utils.js';
-import { statusText } from './statusmenu-model.js';
+import { familiarDisplayName, statusText } from './statusmenu-model.js';
 const OV_SVG_NS = 'http://www.w3.org/2000/svg';
 const ovLastFill = new Map();
 const OV_HEART = 'M26 46 C20 41 5 32 5 19 C5 11 11 6 17 6 C21 6 24 8 26 12 C28 8 31 6 35 6 C41 6 47 11 47 19 C47 32 32 41 26 46Z';
@@ -505,7 +505,7 @@ function ovFamiliars(state, npcs, hooks) {
     }
     head.appendChild(ovEl('span', '', 'Фамильяры · ' + entries.length));
     for (const { id, member } of entries) {
-        const name = statusText(member.Name, id);
+        const name = familiarDisplayName(member, id);
         const row = ovEl('div', 'ov-fam');
         row.title = 'Открыть вкладку Familiars';
         row.addEventListener('click', () => hooks.openFamiliars());

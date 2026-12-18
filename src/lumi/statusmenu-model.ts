@@ -52,6 +52,19 @@ export function statusPath(root: unknown, path: string): unknown {
   return current;
 }
 
+/**
+ * A Familiar is a promoted NPC record: the model writes `ID`/`DisplayName` and
+ * usually no `Name` tuple, so every label has to fall back to `DisplayName`.
+ */
+export function familiarDisplayName(member: unknown, id: string): string {
+  const source = asRecord(member);
+  for (const candidate of [source.Name, source.DisplayName]) {
+    const shown = statusText(candidate, '').trim();
+    if (shown && shown !== '???' && shown !== '—') return shown;
+  }
+  return id;
+}
+
 export function statusOwners(state: FFMVUState): StatusOwner[] {
   const owners: StatusOwner[] = [{
     id: 'player',
@@ -63,7 +76,7 @@ export function statusOwners(state: FFMVUState): StatusOwner[] {
     if (!isRecord(raw)) continue;
     owners.push({
       id: 'familiar:' + id,
-      label: statusText(raw.Name, id),
+      label: familiarDisplayName(raw, id),
       ref: { kind: 'familiar', id },
       record: raw,
     });

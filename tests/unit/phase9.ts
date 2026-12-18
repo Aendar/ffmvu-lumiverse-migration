@@ -1,5 +1,6 @@
 import { createDefaultState } from '../../src/shared/state-defaults.js';
 import {
+  familiarDisplayName,
   statusCoreBudget,
   statusHphOverview,
   statusItems,
@@ -29,6 +30,10 @@ function main(): void {
   const owners = statusOwners(state);
   assert(owners.length === 2 && owners[0].id === 'player' && owners[1].id === 'familiar:evelyn', 'StatusMenu owner model includes player then familiars');
   assert(statusOwnerById(state, 'familiar:evelyn').ref.kind === 'familiar', 'owner selector resolves stable familiar ref');
+  assert(familiarDisplayName(state.Familiar.evelyn, 'evelyn') === 'Эвелин', 'Familiar label prefers the Name tuple');
+  assert(familiarDisplayName({ ID: 'npc_0001', DisplayName: 'Мира Тест' }, 'npc_0001') === 'Мира Тест', 'promoted NPC Familiar is labelled by DisplayName');
+  assert(familiarDisplayName({ Name: ['???', 'Name'], DisplayName: 'Мира Тест' }, 'npc_0001') === 'Мира Тест', 'unknown Name placeholder does not hide DisplayName');
+  assert(familiarDisplayName({ Name: ['', 'Name'] }, 'npc_0001') === 'npc_0001', 'nameless Familiar falls back to its id');
   assert(JSON.stringify(statusLegacyDeletePath({ kind: 'player' }, 'Quests', 'quest_1')) === JSON.stringify(['Mainchar', 'Quests', 'quest_1']), 'legacy player Quest delete maps to exact Variables path');
   assert(JSON.stringify(statusLegacyDeletePath({ kind: 'familiar', id: 'evelyn' }, 'Buffs', 'Blessing')) === JSON.stringify(['Familiar', 'evelyn', 'Buffs', 'Blessing']), 'legacy Familiar Buff delete maps through stable familiar id');
   assert(statusLegacyDeletePath({ kind: 'player' }, 'Inventory', 'sword') === null, 'legacy generic delete mapping cannot bypass dedicated inventory semantics');

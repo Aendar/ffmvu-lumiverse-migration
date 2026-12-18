@@ -152,6 +152,19 @@ export function statusPath(root, path) {
     }
     return current;
 }
+/**
+ * A Familiar is a promoted NPC record: the model writes `ID`/`DisplayName` and
+ * usually no `Name` tuple, so every label has to fall back to `DisplayName`.
+ */
+export function familiarDisplayName(member, id) {
+    const source = asRecord(member);
+    for (const candidate of [source.Name, source.DisplayName]) {
+        const shown = statusText(candidate, '').trim();
+        if (shown && shown !== '???' && shown !== '—')
+            return shown;
+    }
+    return id;
+}
 export function statusOwners(state) {
     const owners = [{
             id: 'player',
@@ -164,7 +177,7 @@ export function statusOwners(state) {
             continue;
         owners.push({
             id: 'familiar:' + id,
-            label: statusText(raw.Name, id),
+            label: familiarDisplayName(raw, id),
             ref: { kind: 'familiar', id },
             record: raw,
         });
@@ -1380,7 +1393,7 @@ function ovFamiliars(state, npcs, hooks) {
     }
     head.appendChild(ovEl('span', '', 'Фамильяры · ' + entries.length));
     for (const { id, member } of entries) {
-        const name = statusText(member.Name, id);
+        const name = familiarDisplayName(member, id);
         const row = ovEl('div', 'ov-fam');
         row.title = 'Открыть вкладку Familiars';
         row.addEventListener('click', () => hooks.openFamiliars());
@@ -2500,7 +2513,7 @@ function familiarIdentity(state, id, member) {
     if (explicit)
         return explicit;
     const key = id.trim().toLowerCase();
-    const name = statusText(member.Name, id).trim().toLowerCase();
+    const name = familiarDisplayName(member, id).toLowerCase();
     for (const [npcId, rawNpc] of Object.entries(asRecord(state.Narrative.NPCs))) {
         if (!isRecord(rawNpc))
             continue;
@@ -2798,7 +2811,7 @@ function renderFamiliars(shadow, options) {
                     const [id, raw] = entries[index];
                     const option = document.createElement('option');
                     option.value = String(index);
-                    option.textContent = statusText(raw.Name, id);
+                    option.textContent = familiarDisplayName(raw, id);
                     if (index === page * pageSize)
                         option.selected = true;
                     select.appendChild(option);
@@ -2820,6 +2833,7 @@ function renderFamiliars(shadow, options) {
             wrapper.appendChild(template.content.cloneNode(true));
             container.appendChild(wrapper);
             bindValues(wrapper, member);
+            wrapper.querySelectorAll('[data-bind-val="Name"]').forEach(element => { element.textContent = familiarDisplayName(member, id); });
             const identity = wrapper.querySelector('[data-bind-val="Identity"]');
             if (identity)
                 identity.textContent = familiarIdentity(options.state, id, member);
@@ -4079,10 +4093,14 @@ export function setup(ctx) {
         else
             flash('Сначала восстанови состояние чата (кнопка на экране FFMVU), потом загружай снапшот.', 'error');
     }
+    // The panel lives inside the host's input area, which uploads any dropped
+    // file to the chat databank. A snapshot must never end up there.
+    app.addEventListener('dragenter', event => event.stopPropagation());
     app.addEventListener('dragover', event => {
         if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes('Files'))
             return;
         event.preventDefault();
+        event.stopPropagation();
         event.dataTransfer.dropEffect = 'copy';
         app.classList.add('ffsm-dropping');
     });
@@ -4096,6 +4114,7 @@ export function setup(ctx) {
         if (!file)
             return;
         event.preventDefault();
+        event.stopPropagation();
         if (!/\.json$/i.test(file.name) && file.type !== 'application/json') {
             flash('Перетащи файл снапшота .json.', 'error');
             return;

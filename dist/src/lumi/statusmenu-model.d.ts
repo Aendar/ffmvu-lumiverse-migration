@@ -26,6 +26,11 @@ export declare function statusTupleValue(value: unknown): unknown;
 export declare function statusText(value: unknown, fallback?: string): string;
 export declare function statusNumber(value: unknown): number | null;
 export declare function statusPath(root: unknown, path: string): unknown;
+/**
+ * A Familiar is a promoted NPC record: the model writes `ID`/`DisplayName` and
+ * usually no `Name` tuple, so every label has to fall back to `DisplayName`.
+ */
+export declare function familiarDisplayName(member: unknown, id: string): string;
 export declare function statusOwners(state: FFMVUState): StatusOwner[];
 export declare function statusOwnerById(state: FFMVUState, id: string): StatusOwner;
 export declare function statusItems(record: unknown): StatusItem[];

@@ -1,5 +1,5 @@
 import { asRecord, isRecord } from '../shared/domain/value-utils.js';
-import { statusItems, statusLegacyDeletePath, statusNumber, statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
+import { familiarDisplayName, statusItems, statusLegacyDeletePath, statusNumber, statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
 import { LEGACY_STATUS_BODY_HTML, LEGACY_STATUS_CSS } from './statusmenu-legacy-template.js';
 import { closeLayer, layerOf, openLayer, presentOverlay } from './overlay-layer.js';
 import { isStatePathHiddenFromUi, renderVariablesEditor, VARIABLES_EDITOR_CSS } from './variables-editor.js';
@@ -937,7 +937,7 @@ function familiarIdentity(state, id, member) {
     if (explicit)
         return explicit;
     const key = id.trim().toLowerCase();
-    const name = statusText(member.Name, id).trim().toLowerCase();
+    const name = familiarDisplayName(member, id).toLowerCase();
     for (const [npcId, rawNpc] of Object.entries(asRecord(state.Narrative.NPCs))) {
         if (!isRecord(rawNpc))
             continue;
@@ -1235,7 +1235,7 @@ function renderFamiliars(shadow, options) {
                     const [id, raw] = entries[index];
                     const option = document.createElement('option');
                     option.value = String(index);
-                    option.textContent = statusText(raw.Name, id);
+                    option.textContent = familiarDisplayName(raw, id);
                     if (index === page * pageSize)
                         option.selected = true;
                     select.appendChild(option);
@@ -1257,6 +1257,7 @@ function renderFamiliars(shadow, options) {
             wrapper.appendChild(template.content.cloneNode(true));
             container.appendChild(wrapper);
             bindValues(wrapper, member);
+            wrapper.querySelectorAll('[data-bind-val="Name"]').forEach(element => { element.textContent = familiarDisplayName(member, id); });
             const identity = wrapper.querySelector('[data-bind-val="Identity"]');
             if (identity)
                 identity.textContent = familiarIdentity(options.state, id, member);

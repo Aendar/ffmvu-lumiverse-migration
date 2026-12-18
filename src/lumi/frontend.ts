@@ -817,9 +817,13 @@ export function setup(ctx: SpindleFrontendContextLite) {
     else flash('Сначала восстанови состояние чата (кнопка на экране FFMVU), потом загружай снапшот.', 'error');
   }
 
+  // The panel lives inside the host's input area, which uploads any dropped
+  // file to the chat databank. A snapshot must never end up there.
+  app.addEventListener('dragenter', event => event.stopPropagation());
   app.addEventListener('dragover', event => {
     if (!event.dataTransfer || !Array.from(event.dataTransfer.types).includes('Files')) return;
     event.preventDefault();
+    event.stopPropagation();
     event.dataTransfer.dropEffect = 'copy';
     app.classList.add('ffsm-dropping');
   });
@@ -831,6 +835,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
     const file = event.dataTransfer?.files?.[0];
     if (!file) return;
     event.preventDefault();
+    event.stopPropagation();
     if (!/\.json$/i.test(file.name) && file.type !== 'application/json') {
       flash('Перетащи файл снапшота .json.', 'error');
       return;

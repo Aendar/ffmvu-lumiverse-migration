@@ -1,7 +1,7 @@
 import type { FFMVUState, JsonValue, MutableRecord } from '../shared/state-schema.js';
 import type { GuiImageRef, GuiIntent, GuiOwnerRef } from '../shared/domain/gui-intents.js';
 import { asRecord, isRecord } from '../shared/domain/value-utils.js';
-import { statusItems, statusLegacyDeletePath, statusNumber, statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
+import { familiarDisplayName, statusItems, statusLegacyDeletePath, statusNumber, statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
 import { LEGACY_STATUS_BODY_HTML, LEGACY_STATUS_CSS } from './statusmenu-legacy-template.js';
 import { closeLayer, layerOf, openLayer, presentOverlay } from './overlay-layer.js';
 import { isStatePathHiddenFromUi, renderVariablesEditor, VARIABLES_EDITOR_CSS } from './variables-editor.js';
@@ -962,7 +962,7 @@ function familiarIdentity(state: FFMVUState, id: string, member: MutableRecord):
   const explicit = statusText(member.Identity, '');
   if (explicit) return explicit;
   const key = id.trim().toLowerCase();
-  const name = statusText(member.Name, id).trim().toLowerCase();
+  const name = familiarDisplayName(member, id).toLowerCase();
   for (const [npcId, rawNpc] of Object.entries(asRecord(state.Narrative.NPCs))) {
     if (!isRecord(rawNpc)) continue;
     const display = statusText(rawNpc.DisplayName ?? rawNpc.Name, '').trim().toLowerCase();
@@ -1234,7 +1234,7 @@ function renderFamiliars(shadow: ShadowRoot, options: LegacyStatusViewOptions): 
           const [id, raw] = entries[index];
           const option = document.createElement('option');
           option.value = String(index);
-          option.textContent = statusText((raw as MutableRecord).Name, id);
+          option.textContent = familiarDisplayName(raw, id);
           if (index === page * pageSize) option.selected = true;
           select.appendChild(option);
         }
@@ -1256,6 +1256,7 @@ function renderFamiliars(shadow: ShadowRoot, options: LegacyStatusViewOptions): 
       wrapper.appendChild(template.content.cloneNode(true));
       container.appendChild(wrapper);
       bindValues(wrapper, member);
+      wrapper.querySelectorAll<HTMLElement>('[data-bind-val="Name"]').forEach(element => { element.textContent = familiarDisplayName(member, id); });
       const identity = wrapper.querySelector<HTMLElement>('[data-bind-val="Identity"]');
       if (identity) identity.textContent = familiarIdentity(options.state, id, member);
       const secret = wrapper.querySelector<HTMLElement>('[data-bind-val="Secret"]');

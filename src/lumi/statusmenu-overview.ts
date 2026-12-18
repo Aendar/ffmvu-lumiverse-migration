@@ -1,6 +1,6 @@
 import type { FFMVUState, MutableRecord } from '../shared/state-schema.js';
 import { asRecord, isRecord, tupleValue } from '../shared/domain/value-utils.js';
-import { statusText } from './statusmenu-model.js';
+import { familiarDisplayName, statusText } from './statusmenu-model.js';
 
 /**
  * Overview tab, layout "A4": world strip on top, hero and outfit on the left,
@@ -549,7 +549,7 @@ function ovFamiliars(state: FFMVUState, npcs: OvNpc[], hooks: OverviewHooks): HT
 
   head.appendChild(ovEl('span', '', 'Фамильяры · ' + entries.length));
   for (const { id, member } of entries) {
-    const name = statusText(member.Name, id);
+    const name = familiarDisplayName(member, id);
     const row = ovEl('div', 'ov-fam');
     row.title = 'Открыть вкладку Familiars';
     row.addEventListener('click', () => hooks.openFamiliars());
