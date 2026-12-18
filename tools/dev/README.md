@@ -49,6 +49,10 @@ cd /home/claude/scratch && VW=1290 CLIP=ov.png node drive.mjs ./steps/s_ov4.mjs 
 cd /home/claude/scratch && (nohup node mock-llm.mjs > mock.log 2>&1 &)
 node drive.mjs ./steps/s_history.mjs hist.png     # правки, удаления, свайпы в чате из снапшота и с нуля
 node drive.mjs ./steps/s_livepanel.mjs x.png      # открытая панель следует за удалениями без перезагрузки
+node drive.mjs ./steps/s_branch.mjs x.png         # ветка чата: правки, удаления, ход; пишет branch.json для сценариев ниже
+node drive.mjs ./steps/s_enter.mjs x.png          # вход в чат с главной, как у владельца
+node drive.mjs ./steps/s_socket.mjs x.png         # сокет отвалился во время входа в чат
+node drive.mjs ./steps/s_restart.mjs x.png        # Lumiverse перезапущен под открытой вкладкой
 ```
 
 ## 4. Быстрый стенд без Lumiverse (`harness/`)

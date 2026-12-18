@@ -227,6 +227,9 @@ export function snapshotFileName(value) {
     const date = safeFilePart(String(value.source?.gameDate ?? '').split(',')[0]);
     return [name, 'ход-' + turn, date].filter(Boolean).join('_') + '.ffmvu.json';
 }
+/** The host drops messages while its socket reconnects, so a request without a reply is repeated. */
+const STATE_RETRY_MS = 5_000;
+const STATE_RETRY_MAX_MS = 30_000;
 export function setup(ctx) {
     const removeStyle = ctx.dom.addStyle(`
     .ffsm-app {
@@ -537,6 +540,13 @@ export function setup(ctx) {
     }
     let panelOpen = false;
     let stateRequestInFlight = false;
+    /** Something changed while a request was running: ask once more after the reply. */
+    let stateRequestStale = false;
+    let stateRequestedAt = 0;
+    let stateRetryMs = STATE_RETRY_MS;
+    let statusRequestedAt = 0;
+    let statusKnown = false;
+    let lastStatusAt = '';
     let portableImportOpen = false;
     let portableImportText = '';
     let legacyImportOpen = false;
@@ -633,7 +643,8 @@ export function setup(ctx) {
         panelOpen = !panelOpen;
         syncPanelVisibility();
         if (panelOpen) {
-            ctx.sendToBackend({ type: 'ffmvu_get_status' });
+            syncActiveChat();
+            requestStatus();
             requestState();
         }
     });
@@ -675,10 +686,51 @@ export function setup(ctx) {
             render();
             return;
         }
-        if (!panelOpen || stateRequestInFlight)
+        if (!panelOpen)
             return;
+        if (stateRequestInFlight) {
+            stateRequestStale = true;
+            return;
+        }
         stateRequestInFlight = true;
+        stateRequestStale = false;
+        stateRequestedAt = Date.now();
         ctx.sendToBackend({ type: 'ffmvu_gui_get_state', chatId: activeChatId });
+    }
+    function requestStatus() {
+        statusRequestedAt = Date.now();
+        ctx.sendToBackend({ type: 'ffmvu_get_status' });
+    }
+    /** Once a second: follow the host's chat and repeat whatever got lost on the way. */
+    function watchConnection() {
+        syncActiveChat();
+        const now = Date.now();
+        if (!statusKnown && now - statusRequestedAt > STATE_RETRY_MS)
+            requestStatus();
+        if (stateRequestInFlight && now - stateRequestedAt > stateRetryMs) {
+            stateRetryMs = Math.min(stateRetryMs * 2, STATE_RETRY_MAX_MS);
+            stateRequestInFlight = false;
+            requestState();
+            if (!snapshot)
+                render();
+        }
+    }
+    /** The socket is back: replies to anything sent before are never coming. */
+    function onReconnected() {
+        const interrupted = busy || rebaseBusy || snapshotExportBusy;
+        busy = false;
+        rebaseBusy = false;
+        diagnosticsBusy = false;
+        snapshotExportBusy = false;
+        snapshotExportRequestId = null;
+        snapshotExportAction = null;
+        stateRequestInFlight = false;
+        stateRetryMs = STATE_RETRY_MS;
+        syncActiveChat();
+        requestStatus();
+        requestState();
+        if (interrupted)
+            flash('Связь с Lumiverse прерывалась. Проверь, применилось ли последнее действие.', 'error');
     }
     async function copyJson(value) {
         const text = JSON.stringify(value, null, 2);
@@ -1577,7 +1629,7 @@ export function setup(ctx) {
             return;
         }
         if (!snapshot) {
-            shell.appendChild(make('div', 'ffsm-empty', 'Loading branch state…'));
+            shell.appendChild(make('div', 'ffsm-empty', stateRetryMs > STATE_RETRY_MS ? 'Расширение не отвечает. Повторяю запрос…' : 'Loading branch state…'));
             return;
         }
         if (snapshot.ok === false) {
@@ -1831,11 +1883,16 @@ export function setup(ctx) {
     }
     const backendUnsub = ctx.onBackendMessage((payload) => {
         if (payload?.type === 'ffmvu_status') {
+            statusKnown = true;
             runtimeStatus = payload.status ?? {};
             if (typeof payload.status?.enabled === 'boolean')
                 enabled = payload.status.enabled;
             const phase = String(payload.status?.phase ?? '');
-            const forActiveChat = payload.status?.chatId === activeChatId;
+            // Asking for the status replays the last event; react to each event once.
+            const at = String(payload.status?.at ?? '');
+            const replayed = at !== '' && at === lastStatusAt;
+            lastStatusAt = at || lastStatusAt;
+            const forActiveChat = !replayed && payload.status?.chatId === activeChatId;
             if (forActiveChat && [
                 'commit_complete', 'swipe_navigated', 'gui_commit_complete', 'new_game_complete', 'legacy_import_complete',
                 'schema_auto_migrated', 'continue_commit_complete', 'no_patch', 'stopped_durable',
@@ -1928,9 +1985,12 @@ export function setup(ctx) {
             if (payload.chatId !== activeChatId)
                 return;
             stateRequestInFlight = false;
+            stateRetryMs = STATE_RETRY_MS;
             snapshot = payload;
             busy = false;
             render();
+            if (stateRequestStale)
+                requestState();
             return;
         }
         if (payload?.type === 'ffmvu_gui_result') {
@@ -2059,6 +2119,7 @@ export function setup(ctx) {
         resetViewMemory();
         snapshot = null;
         stateRequestInFlight = false;
+        stateRetryMs = STATE_RETRY_MS;
         busy = false;
         notice = '';
         activeTab = 'overview';
@@ -2080,19 +2141,35 @@ export function setup(ctx) {
         render();
         requestState();
     }
-    const chatSwitchUnsub = ctx.events.on('CHAT_SWITCHED', (payload) => {
-        const next = typeof payload?.chatId === 'string' ? payload.chatId : null;
-        applyActiveChat(next);
-    });
-    const initial = ctx.getActiveChat();
-    activeChatId = initial.chatId ?? null;
+    /**
+     * The host's own store is the authority on the open chat. CHAT_SWITCHED only
+     * hints that it changed: the event is lost while the socket reconnects, and it
+     * also announces chats opened in other tabs.
+     */
+    function syncActiveChat() {
+        applyActiveChat(ctx.getActiveChat().chatId ?? null);
+    }
+    const chatSwitchUnsub = ctx.events.on('CHAT_SWITCHED', syncActiveChat);
+    const reconnectUnsub = ctx.events.on('CONNECTED', onReconnected);
+    const watchdog = setInterval(() => {
+        // The host refuses calls once this instance is unloaded.
+        try {
+            watchConnection();
+        }
+        catch {
+            clearInterval(watchdog);
+        }
+    }, 1_000);
+    activeChatId = ctx.getActiveChat().chatId ?? null;
     syncPanelVisibility();
     render();
-    ctx.sendToBackend({ type: 'ffmvu_get_status' });
+    requestStatus();
     requestState();
     return () => {
+        clearInterval(watchdog);
         backendUnsub();
         chatSwitchUnsub();
+        reconnectUnsub();
         window.removeEventListener('resize', viewportResize);
         toggle.remove();
         diagnosticsToggle.remove();
