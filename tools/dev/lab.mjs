@@ -1,6 +1,6 @@
 // Helpers for playing turns against the local Lumiverse + mock-llm.mjs.
 import fs from 'node:fs';
-export const BASE = 'http://127.0.0.1:7860';
+export const BASE = process.env.BASE || 'http://127.0.0.1:7860';
 export async function lab(p) {
   const { charId } = JSON.parse(fs.readFileSync('/home/claude/scratch/ids.json', 'utf8'));
   const seen = { state: null, statuses: [] };

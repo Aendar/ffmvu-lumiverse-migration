@@ -3877,6 +3877,9 @@ export function setup(ctx) {
       min-height:0;
       pointer-events:auto;
     }
+    /* The panel grows out of the composer, and Lumiverse before 1.2 clips the
+       composer. A rule, not a style set at start: every chat brings a new composer. */
+    [data-component="InputArea"]:has(.ffsm-app.open) { overflow:visible !important; contain:layout style !important; }
     .ffsm-panel-frame {
       width:100%;
       height:100%;
@@ -4095,10 +4098,6 @@ export function setup(ctx) {
     const panelMount = ctx.ui.mount('chat_composer_above');
     actionMount.style.display = 'contents';
     panelMount.style.display = 'contents';
-    const inputArea = actionMount.closest('[data-component="InputArea"]');
-    const previousInputOverflow = inputArea?.style.overflow ?? '';
-    if (inputArea)
-        inputArea.style.overflow = 'visible';
     const toggle = make('button', 'ffsm-toolbar-btn');
     toggle.type = 'button';
     toggle.title = 'FF + MVU StatusMenu';
@@ -5377,12 +5376,6 @@ export function setup(ctx) {
         toggle.remove();
         diagnosticsToggle.remove();
         app.remove();
-        if (inputArea) {
-            if (previousInputOverflow)
-                inputArea.style.overflow = previousInputOverflow;
-            else
-                inputArea.style.removeProperty('overflow');
-        }
         removeStyle();
         ctx.dom.cleanup();
     };

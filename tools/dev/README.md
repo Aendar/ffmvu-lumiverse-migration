@@ -76,3 +76,21 @@ node hint.mjs                                                        # клик�
 ```
 
 Стенд — для черновой проверки. Финальная проверка — всегда в Lumiverse.
+
+## 5. Старый Lumiverse 1.1.6
+
+Минимальная версия в `spindle.json` — 1.1.6, и вёрстка чата там другая: поле ввода обрезает содержимое. Всё, что касается места панели в чате, проверять и на ней.
+
+```bash
+cd /home/claude/ext/lumiverse && git fetch --depth 400 --tags origin && git worktree add ../lumi116 v1.1.6
+cd ../lumi116 && bun install --frozen-lockfile && cd frontend && bun install --frozen-lockfile && bun run build
+sed -i 's/hostname: "::"/hostname: "127.0.0.1"/' ../src/main.ts   # в песочнице нет IPv6
+cp -r /home/claude/ext/lumiverse/data /home/claude/ext/data116 && cp /home/claude/ext/lumiverse/.env ..
+cd .. && PORT=7861 DATA_DIR=/home/claude/ext/data116 FRONTEND_DIR=$PWD/frontend/dist LUMIVERSE_HOST=127.0.0.1 nohup bun run src/index.ts > /tmp/lumi116.log 2>&1 &
+```
+
+Расширение туда — копией `dist/` в `data116/extensions/ffmvu_migration_bridge/repo/` и перезапуском. Шаги через `lab.mjs` берут адрес из `BASE`:
+
+```bash
+BASE=http://127.0.0.1:7861 node drive.mjs ./steps/s_enter.mjs x.png   # вход в чат из списка: панель и диагностика видны
+```
