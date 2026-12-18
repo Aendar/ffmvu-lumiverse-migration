@@ -71,7 +71,9 @@ ln -sfn /home/claude/scratch/harness /home/claude/scratch/hroot/h
 (cd /home/claude/scratch/hroot && nohup python3 -m http.server 8811 --bind 127.0.0.1 >/tmp/h.log 2>&1 &)
 cd /home/claude/scratch && node hshot.mjs state_full h_full.png        # 1232×680, как хост в Lumiverse
 node hshot.mjs state_full h_short.png 1232 540                       # низкая панель
-node harness/tabshot.mjs state_full attributes,items@familiar:npc_0009 690   # вкладки по одной, печатает, что не влезло
+python3 -I harness/make_long.py state_full.json .   # long.json: всё длиннее обычного; sparse.json: один фамильяр, восемь человек
+node harness/tabshot.mjs long overview,attributes,items@familiar:npc_0009 1276x877,1232x690   # картинки и список обрезанного, вылезшего, наложенного
+node harness/detailshot.mjs long   # окно записи и правка
 node hint.mjs                                                        # клики: (i), квест, ×, баффы, строка фамильяра
 ```
 

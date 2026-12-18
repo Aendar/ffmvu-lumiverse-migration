@@ -24,15 +24,54 @@ export const SLOT_LIMITS: Record<string, number> = {
 
 export const ACCESSORY_SLOTS = new Set(['Finger', 'Wrist', 'Ankle', 'Neck']);
 
+/**
+ * The preset speaks of STR, AGI…, so a familiar written by the model often
+ * keeps attributes under those names, at times inside a group of their own.
+ */
+export const ATTRIBUTE_SHORT_NAMES: Record<string, readonly string[]> = {
+  Strength: ['str'],
+  Agility: ['agi'],
+  Constitution: ['con'],
+  Intelligence: ['int'],
+  Wisdom: ['wis'],
+  Charisma: ['cha'],
+  'Core-points': ['core_points', 'corepoints', 'core points', 'core'],
+};
+
+const ATTRIBUTE_GROUP = /^(core[_ -]?)?(attributes?|attrs?|stats?)$/i;
+
+/** Where a number really lives: the usual field, or the short name the model gave it. */
+function numberHome(owner: MutableRecord, key: string): [MutableRecord, string] {
+  const short = ATTRIBUTE_SHORT_NAMES[key];
+  if (!short || owner[key] !== undefined) return [owner, key];
+  const groups = Object.entries(owner).filter(([name, value]) => ATTRIBUTE_GROUP.test(name) && isRecord(value)).map(([, value]) => value as MutableRecord);
+  for (const home of [owner, ...groups]) {
+    for (const name of Object.keys(home)) {
+      if (name.toLowerCase() === key.toLowerCase() || short.includes(name.toLowerCase())) return [home, name];
+    }
+  }
+  return [owner, key];
+}
+
+/** The attribute as stored, null when the state has none. */
+export function attributeValue(owner: MutableRecord, key: string): number | null {
+  const [home, name] = numberHome(owner, key);
+  const raw = tupleValue(home[name]);
+  if (raw === undefined || raw === null || raw === '' || typeof raw === 'object') return null;
+  return Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
+
 export function numericValue(owner: MutableRecord, key: string, fallback = 0): number {
-  const n = Number(tupleValue(owner[key]));
+  const [home, name] = numberHome(owner, key);
+  const n = Number(tupleValue(home[name]));
   return Number.isFinite(n) ? n : fallback;
 }
 
 export function setNumeric(owner: MutableRecord, key: string, value: number): void {
-  const current = owner[key];
+  const [home, name] = numberHome(owner, key);
+  const current = home[name];
   if (Array.isArray(current) && current.length >= 2 && typeof current[1] === 'string') current[0] = value;
-  else owner[key] = value;
+  else home[name] = value;
 }
 
 export function applyEquipmentItemStatDelta(owner: MutableRecord, item: MutableRecord, direction: 1 | -1): void {
@@ -169,6 +208,8 @@ export function spendCorePoint(owner: MutableRecord, attribute: CorePointAttribu
  * a new explicit transaction; historical replay never calls it.
  */
 export function recalculateEquipmentDerivedStats(owner: MutableRecord): void {
+  // Nothing to count from: zeros would overwrite the numbers the model gave this person.
+  if (CORE_POINT_ATTRIBUTES.every(key => attributeValue(owner, key) === null)) return;
   const oldMaxHp = numericValue(owner, 'Hp_max', 0);
   const oldMaxMp = numericValue(owner, 'Mp_max', 0);
   const oldMaxSta = numericValue(owner, 'Sta_max', 0);

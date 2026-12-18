@@ -1,4 +1,4 @@
-import { CORE_POINT_ATTRIBUTES, DERIVED_STATS, derivedStats, equipmentDerivedBonus, recalculateEquipmentDerivedStats, spendCorePoint } from '../../src/shared/domain/equipment-rules.js';
+import { attributeValue, CORE_POINT_ATTRIBUTES, DERIVED_STATS, derivedStats, equipmentDerivedBonus, recalculateEquipmentDerivedStats, setNumeric, spendCorePoint } from '../../src/shared/domain/equipment-rules.js';
 import { applyGuiIntent, assertGuiIntent } from '../../src/shared/domain/gui-intents.js';
 import { createDefaultState } from '../../src/shared/state-defaults.js';
 import { validateState } from '../../src/shared/state-validate.js';
@@ -55,5 +55,17 @@ throws(() => spendCorePoint({ 'Core-points': 0, Wisdom: 3 }, 'Wisdom'), 'GUI_NO_
 for (const attribute of CORE_POINT_ATTRIBUTES) assertGuiIntent({ type: 'attribute.spend', owner: { kind: 'player' }, attribute });
 throws(() => assertGuiIntent({ type: 'attribute.spend', owner: { kind: 'player' }, attribute: 'Charisma' }), 'GUI_INTENT_INVALID_ATTRIBUTE_SPEND', 'Charisma is not bought with points');
 throws(() => assertGuiIntent({ type: 'attribute.spend', owner: { kind: 'player' }, attribute: 'Hp_max' }), 'GUI_INTENT_INVALID_ATTRIBUTE_SPEND', 'only attributes can be named');
+
+// A familiar the model wrote with the preset's short names.
+const pet: Record<string, any> = { Level: 1, STR: 4, AGI: 9, CON: 6, Stats: { INT: [14, 'INT'], WIS: 10 }, Hp_max: 26, Hp_curr: 26, Equipment: {} };
+equal(['Strength', 'Agility', 'Constitution', 'Intelligence', 'Wisdom', 'Charisma'].map(key => attributeValue(pet, key)), [4, 9, 6, 14, 10, null], 'short names and a group of their own are found');
+recalculateEquipmentDerivedStats(pet);
+equal(pick(pet, 'Hp_max', 'Hp_curr', 'Physical_attack', 'Physical_defense'), [44, 44, 10, 6], 'derived values are counted from them');
+assert(pet.Strength === undefined && JSON.stringify(pet.Stats.INT) === '[14,"INT"]', 'no second copy of an attribute appears');
+setNumeric(pet, 'Intelligence', 15);
+equal(pet.Stats.INT, [15, 'INT'], 'a change goes where the attribute lives');
+const unknown: Record<string, any> = { Level: 1, Hp_max: 44, Hp_curr: 30, Physical_attack: 10, Equipment: {} };
+recalculateEquipmentDerivedStats(unknown);
+equal(unknown, { Level: 1, Hp_max: 44, Hp_curr: 30, Physical_attack: 10, Equipment: {} }, 'without attributes the stored numbers stay');
 
 console.log('phase19 core point checks passed: ' + passed);

@@ -7,12 +7,12 @@ import { tkButton, tkCard, tkDesc, tkFitLines, tkHead, tkOwnerBar } from './stat
  * right, money in the owner bar. Clothes have their own tab.
  */
 export const ITEMS_CSS = `
-  .it-grid { grid-template-columns:505px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+  .it-grid { grid-template-columns:minmax(0,1fr) minmax(0,1.45fr); grid-template-rows:auto minmax(0,1fr); }
   .it-grid > .tk-owners { grid-column:1/-1; }
   .it-grid { align-items:start; }
   .it-grid > .tk-card { max-height:100%; }
   .it-grid .tk-scroll { flex:0 1 auto; }
-  .it-money { flex:none; display:flex; align-items:baseline; gap:16px; color:var(--text-secondary); white-space:nowrap; }
+  .it-money { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 16px; color:var(--text-secondary); }
   .it-coin { cursor:pointer; }
   .it-coin:hover { color:#fff; }
   .it-money b { color:#ffd700; font-size:17px; }
@@ -22,23 +22,25 @@ export const ITEMS_CSS = `
   .it-zone:last-child { padding-bottom:0; }
   .it-gear { display:flex; flex-direction:column; gap:2px; min-width:0; padding:6px 0 4px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
   .it-gear:hover { background:rgba(0,229,255,.04); }
-  .it-gear-top { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
-  .it-gear-top b:first-child { color:#f3fbff; font-size:15.5px; }
-  .it-bonus { flex:none; color:#69f0ae; font-size:14px; white-space:nowrap; }
+  .it-gear-top { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:0 12px; overflow-wrap:anywhere; }
+  .it-gear-top b:first-child { flex:1 1 auto; min-width:0; max-width:100%; color:#f3fbff; font-size:16.5px; }
+  .it-bonus { color:#69f0ae; font-size:15px; }
   .it-gear-line { display:flex; align-items:center; gap:8px; min-width:0; }
-  .it-tags { flex:1; color:#9fc4d0; font-size:13px; }
-  .it-looks { color:#9fc4d0; font-size:13.5px; }
+  .it-tags { flex:1; min-width:0; color:#9fc4d0; font-size:14.5px; overflow-wrap:anywhere; }
+  .it-looks { color:#9fc4d0; }
   .it-groups { columns:2; column-gap:24px; }
   .it-group { break-inside:avoid; margin-bottom:14px; }
   .it-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:8px; min-width:0; padding:6px 0 4px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
   .it-row:hover { background:rgba(0,229,255,.04); }
   .it-row:hover .tk-x { opacity:1; }
-  .it-row-name { display:flex; align-items:baseline; gap:8px; min-width:0; }
-  .it-row-name b { min-width:0; color:#f3fbff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .it-row-name { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 8px; min-width:0; overflow-wrap:anywhere; }
+  .it-row-name b { min-width:0; color:#f3fbff; }
+  .it-qty { color:var(--text-secondary); font-weight:400; white-space:nowrap; }
+  .it-row-name .tk-tag { white-space:normal; }
   .it-row-acts { display:flex; align-items:center; gap:6px; }
-  .it-row .it-bonus { margin-right:6px; font-size:13.5px; }
-  .it-row-desc { color:#9fc4d0; font-size:13.5px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-  @container (max-width:950px) {
+  .it-row .it-bonus { margin-right:6px; font-size:14.5px; }
+  .it-row-desc { color:#9fc4d0; font-size:15px; line-height:1.3; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; }
+  @container panel (max-width:950px) {
     .it-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
   }
 `;
@@ -126,7 +128,7 @@ function itEquipment(items, hooks, owner) {
             top.append(ovEl('b', '', item.name), ovEl('b', 'it-bonus', itBonus(item.record)));
             const line = ovEl('div', 'it-gear-line');
             const level = statusText(item.record.Level, '').trim();
-            line.append(ovEl('span', 'it-tags ov-ellip', [statusText(item.record.Type, ''), statusText(item.record.Rarity, ''), level && 'ур. ' + level].filter(Boolean).join(' · ')), tkButton('Снять', hooks.mutationDisabled, () => hooks.intent({ type: 'equipment.unequip', owner: owner.ref, equipmentKey: item.key })));
+            line.append(ovEl('span', 'it-tags', [statusText(item.record.Type, ''), statusText(item.record.Rarity, ''), level && 'ур. ' + level].filter(Boolean).join(' · ')), tkButton('Снять', hooks.mutationDisabled, () => hooks.intent({ type: 'equipment.unequip', owner: owner.ref, equipmentKey: item.key })));
             row.append(top, line);
             const desc = tkDesc(item.record);
             if (desc)
@@ -166,10 +168,9 @@ function itInventory(items, hooks, owner) {
             text.style.minWidth = '0';
             const title = ovEl('div', 'it-row-name');
             const label = ovEl('b', '', item.name);
-            label.title = item.name;
-            title.appendChild(label);
             if ((item.qty ?? 1) !== 1)
-                title.appendChild(ovEl('span', 'tk-entry-meta', '×' + item.qty));
+                label.append(' ', ovEl('span', 'it-qty', '×' + item.qty));
+            title.appendChild(label);
             const foreign = itForeignOwner(item);
             if (foreign)
                 title.appendChild(ovEl('span', 'tk-tag', 'чужое · ' + foreign));
@@ -200,6 +201,7 @@ function itInventory(items, hooks, owner) {
     const body = ovEl('div', 'tk-scroll');
     body.dataset.scrollKey = 'it:inventory:' + owner.id;
     body.appendChild(groups);
+    tkFitLines(body, [99, 6, 5, 4, 3, 2, 1]);
     return tkCard('', tkHead('Инвентарь · ' + items.length, 'клик — всё о вещи, правка, выбросить'), body);
 }
 export function renderItemsTab(tab, hooks) {

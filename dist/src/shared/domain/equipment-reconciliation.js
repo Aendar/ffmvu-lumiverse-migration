@@ -1,6 +1,6 @@
 import { pointerParts } from '../json-pointer.js';
 import { asRecord, clone, isRecord } from './value-utils.js';
-import { applyEquipmentAggregateStatDelta, assertEquipmentCapacity, recalculateEquipmentDerivedStats, } from './equipment-rules.js';
+import { ATTRIBUTE_SHORT_NAMES, applyEquipmentAggregateStatDelta, assertEquipmentCapacity, recalculateEquipmentDerivedStats, } from './equipment-rules.js';
 const DERIVED_INPUT_FIELDS = new Set([
     'Level',
     'Strength',
@@ -9,6 +9,7 @@ const DERIVED_INPUT_FIELDS = new Set([
     'Intelligence',
     'Wisdom',
     'Equipment',
+    ...Object.entries(ATTRIBUTE_SHORT_NAMES).filter(([key]) => key !== 'Charisma' && key !== 'Core-points').flatMap(([, short]) => short.map(name => name.toUpperCase())),
 ]);
 function mergeTarget(targets, target) {
     const key = target.kind === 'player' ? 'player' : 'familiar:' + target.id;

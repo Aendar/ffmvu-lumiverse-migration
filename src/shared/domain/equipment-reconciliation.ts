@@ -3,6 +3,7 @@ import { pointerParts } from '../json-pointer.js';
 import type { FFMVUState, MutableRecord } from '../state-schema.js';
 import { asRecord, clone, isRecord } from './value-utils.js';
 import {
+  ATTRIBUTE_SHORT_NAMES,
   applyEquipmentAggregateStatDelta,
   assertEquipmentCapacity,
   recalculateEquipmentDerivedStats,
@@ -16,6 +17,7 @@ const DERIVED_INPUT_FIELDS = new Set([
   'Intelligence',
   'Wisdom',
   'Equipment',
+  ...Object.entries(ATTRIBUTE_SHORT_NAMES).filter(([key]) => key !== 'Charisma' && key !== 'Core-points').flatMap(([, short]) => short.map(name => name.toUpperCase())),
 ]);
 
 type OwnerTarget =

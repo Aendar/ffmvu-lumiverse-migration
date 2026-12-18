@@ -2,7 +2,7 @@ import type { GuiIntent } from '../shared/domain/gui-intents.js';
 import type { FFMVUState, MutableRecord } from '../shared/state-schema.js';
 import { asRecord, isRecord } from '../shared/domain/value-utils.js';
 import { statusOwners, statusText } from './statusmenu-model.js';
-import { ovEl } from './statusmenu-overview.js';
+import { ovEl, ovStr } from './statusmenu-overview.js';
 
 /**
  * Shared pieces of the tabs rebuilt after Overview: card headers, entries,
@@ -27,34 +27,34 @@ export interface TabHooks {
 
 export const TABKIT_CSS = `
   .tk-tab.active { display:flex!important; flex-direction:column; }
-  .tk-fill { flex:1 1 0; min-height:700px; display:grid; gap:8px; color:var(--text-primary); font-size:15px; line-height:1.35; }
+  .tk-fill { flex:1 1 0; min-height:700px; display:grid; gap:8px; color:var(--text-primary); font-size:16px; line-height:1.35; }
   .tk-card { display:flex; flex-direction:column; gap:8px; }
   .tk-grow { flex:1 1 0; min-height:0; }
   .tk-scroll { flex:1 1 0; min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
-  .tk-none { color:#90a4ae; font-size:14px; }
+  .tk-none { color:#90a4ae; font-size:15px; }
   .tk-entry { position:relative; min-width:0; padding:6px 0 5px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
+  .tk-card > .tk-scroll > .tk-entry:first-child, .tk-list > .tk-entry:first-child, .tk-fit-col > .tk-entry:first-child { border-top:0; }
   .tk-entry:hover { background:rgba(0,229,255,.04); }
   .tk-entry.tk-plain { cursor:default; }
   .tk-entry.tk-plain:hover { background:transparent; }
-  .tk-entry-top { display:flex; align-items:baseline; gap:8px; min-width:0; }
-  .tk-entry-name { flex:1; min-width:0; color:#f3fbff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .tk-entry-meta { flex:none; color:var(--text-secondary); font-size:13px; white-space:nowrap; }
-  .tk-desc { color:#cfe8f0; font-size:14px; display:-webkit-box; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
-  .tk-card > .ov-head > span:first-child { flex:none; white-space:nowrap; }
-  .tk-x { flex:none; align-self:center; padding:0 6px; border:1px solid rgba(255,100,100,.5); border-radius:4px; background:#3a1d2b; color:#ff6b6b; font:inherit; font-size:13px; line-height:16px; cursor:pointer; opacity:0; transition:opacity .15s; }
+  .tk-entry-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; min-width:0; }
+  .tk-entry-name { flex:1 1 auto; min-width:0; max-width:100%; color:#f3fbff; font-weight:700; overflow-wrap:anywhere; }
+  .tk-entry-meta { flex:0 1 auto; max-width:100%; color:var(--text-secondary); font-size:14.5px; overflow-wrap:anywhere; }
+  .tk-desc { color:#cfe8f0; font-size:15px; display:-webkit-box; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .tk-x { flex:none; align-self:center; padding:0 6px; border:1px solid rgba(255,100,100,.5); border-radius:4px; background:#3a1d2b; color:#ff6b6b; font:inherit; font-size:14px; line-height:17px; cursor:pointer; opacity:0; transition:opacity .15s; }
   .tk-entry .tk-x { position:absolute; top:7px; right:0; }
   .tk-entry:hover .tk-x, .tk-x:focus-visible { opacity:1; }
   .tk-x:disabled { display:none; }
-  .tk-btn { flex:none; padding:2px 10px; border:1px solid rgba(0,229,255,.4); border-radius:5px; background:rgba(0,229,255,.08); color:#b3ecff; font:inherit; font-size:13px; line-height:1.4; white-space:nowrap; cursor:pointer; }
+  .tk-btn { flex:none; padding:2px 10px; border:1px solid rgba(0,229,255,.4); border-radius:5px; background:rgba(0,229,255,.08); color:#b3ecff; font:inherit; font-size:14.5px; line-height:1.4; white-space:nowrap; cursor:pointer; }
   .tk-btn:hover { border-color:var(--accent-primary); background:rgba(0,229,255,.2); color:#f3fbff; }
   .tk-btn:disabled { opacity:.4; cursor:not-allowed; }
-  .tk-owners { flex:none; display:flex; align-items:center; gap:8px; min-width:0; padding:7px 12px; }
-  .tk-owner-list { flex:1; display:flex; gap:8px; min-width:0; overflow-x:auto; scrollbar-width:none; }
-  .tk-owner { flex:none; padding:2px 13px; border:1px solid rgba(0,229,255,.35); border-radius:14px; background:rgba(0,229,255,.05); color:var(--text-primary); font:inherit; font-size:14.5px; white-space:nowrap; cursor:pointer; }
+  .tk-owners { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; min-width:0; padding:7px 12px; }
+  .tk-owner-list { flex:1 1 auto; display:flex; flex-wrap:wrap; gap:6px 8px; min-width:0; }
+  .tk-owner { max-width:100%; padding:2px 13px; border:1px solid rgba(0,229,255,.35); border-radius:14px; background:rgba(0,229,255,.05); color:var(--text-primary); font:inherit; font-size:15.5px; text-align:left; overflow-wrap:anywhere; cursor:pointer; }
   .tk-owner:hover { border-color:var(--accent-primary); }
   .tk-owner.active { border-color:var(--accent-primary); background:rgba(0,229,255,.22); color:#f3fbff; font-weight:700; cursor:default; }
   .tk-owner.away { color:#9fb8c2; }
-  .tk-tag { flex:none; padding:0 6px; border:1px solid var(--border-color); border-radius:4px; color:var(--text-secondary); font-size:12.5px; white-space:nowrap; }
+  .tk-tag { flex:none; padding:0 6px; border:1px solid var(--border-color); border-radius:4px; color:var(--text-secondary); font-size:14px; white-space:nowrap; }
   .tk-tag.tk-warn { border-color:rgba(255,213,79,.6); color:#ffe082; }
   .tk-mono { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
 `;
@@ -128,7 +128,18 @@ export function tkTitle(key: string, item: MutableRecord): string {
 }
 
 export function tkDesc(item: MutableRecord): string {
-  return statusText(item.Desc ?? item.desc ?? item.Description ?? item.description, '').trim();
+  return statusText(item.Desc ?? item.desc ?? item.Description ?? item.description ?? item.Summary ?? item.summary, '').trim();
+}
+
+/**
+ * When something was, as short as it can be said: whatever repeats the current
+ * date (the year, the month) is left out, today is «сегодня».
+ */
+export function tkWhen(state: FFMVUState, date: string, time: string): string {
+  const split = (text: string): string[] => text.split(/\s*[,·;]\s*/).filter(Boolean);
+  const now = new Set([...split(ovStr(state.World, 'Date')), ...split(ovStr(state.World, 'Time')).slice(1)]);
+  const rest = split(date).filter(part => !now.has(part));
+  return [date && (rest.join(', ') || 'сегодня'), time].filter(Boolean).join(', ');
 }
 
 /** Condition-like entries that still matter. */

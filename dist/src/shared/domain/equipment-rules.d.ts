@@ -3,6 +3,13 @@ export declare const EQUIPMENT_RECONCILIATION_VERSION = "equipment-derived-v1";
 export declare const EQUIP_STAT_MAP: Record<string, string>;
 export declare const SLOT_LIMITS: Record<string, number>;
 export declare const ACCESSORY_SLOTS: Set<string>;
+/**
+ * The preset speaks of STR, AGI…, so a familiar written by the model often
+ * keeps attributes under those names, at times inside a group of their own.
+ */
+export declare const ATTRIBUTE_SHORT_NAMES: Record<string, readonly string[]>;
+/** The attribute as stored, null when the state has none. */
+export declare function attributeValue(owner: MutableRecord, key: string): number | null;
 export declare function numericValue(owner: MutableRecord, key: string, fallback?: number): number;
 export declare function setNumeric(owner: MutableRecord, key: string, value: number): void;
 export declare function applyEquipmentItemStatDelta(owner: MutableRecord, item: MutableRecord, direction: 1 | -1): void;

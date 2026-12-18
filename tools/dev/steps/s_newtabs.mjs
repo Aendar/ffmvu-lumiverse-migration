@@ -1,14 +1,15 @@
 // Live check of the tabs Attributes, Items, Familiars, World, People on a generated
 // state with familiars (SNAP): every button once, owner shared between tabs.
 import fs from 'node:fs';
+import { BASE } from '../lab.mjs';
 export default async (p) => {
   const { charId } = JSON.parse(fs.readFileSync('/home/claude/scratch/ids.json', 'utf8'));
   p.on('dialog', async d => { console.log('DIALOG', d.type(), d.message().slice(0, 120)); await d.accept(); });
   await p.setViewportSize({ width: 1290, height: 1000 });
-  await p.goto('http://127.0.0.1:7860/', { waitUntil: 'networkidle' });
+  await p.goto(BASE + '/', { waitUntil: 'networkidle' });
   await p.evaluate(() => localStorage.setItem('ffmvu.statusmenu.panelHeight.v1', '690'));
   const chatId = await p.evaluate(async id => (await fetch('/api/v1/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ character_id: id }) }).then(r => r.json())).id, charId);
-  await p.goto('http://127.0.0.1:7860/chat/' + chatId, { waitUntil: 'networkidle' }); await p.waitForTimeout(1500);
+  await p.goto(BASE + '/chat/' + chatId, { waitUntil: 'networkidle' }); await p.waitForTimeout(1500);
   await p.locator('button[title="FF + MVU StatusMenu"]').click(); await p.waitForTimeout(1500);
   const arm = p.locator('.ffsm-app button', { hasText: /^Arm$/ }); if (await arm.count()) { await arm.click(); await p.waitForTimeout(1000); }
   await p.evaluate(content => {
@@ -36,7 +37,7 @@ export default async (p) => {
   await active().locator('.tk-entry').first().click(); await p.waitForTimeout(400);
   ok('entry opens details', await p.locator('#detail-modal').isVisible()); await shot('detail');
   await p.waitForTimeout(3500); ok('a refresh does not close it', await p.locator('#detail-modal').isVisible());
-  await p.getByRole('button', { name: 'Правка' }).click(); await p.locator('#detail-body textarea').first().fill('Новое имя'); await p.getByRole('button', { name: 'Сохранить' }).click(); await p.waitForTimeout(1500);
+  await p.getByRole('button', { name: 'Изменить' }).click(); await p.locator('#detail-body textarea').last().fill('Новое имя'); await p.getByRole('button', { name: 'Сохранить' }).click(); await p.waitForTimeout(1500);
   ok('edit saved and shown', (await text()).includes('Новое имя') && !await p.locator('#detail-modal').isVisible());
 
   await tab('Items');

@@ -147,16 +147,54 @@ export const SLOT_LIMITS = {
     Misc: 10,
 };
 export const ACCESSORY_SLOTS = new Set(['Finger', 'Wrist', 'Ankle', 'Neck']);
+/**
+ * The preset speaks of STR, AGI…, so a familiar written by the model often
+ * keeps attributes under those names, at times inside a group of their own.
+ */
+export const ATTRIBUTE_SHORT_NAMES = {
+    Strength: ['str'],
+    Agility: ['agi'],
+    Constitution: ['con'],
+    Intelligence: ['int'],
+    Wisdom: ['wis'],
+    Charisma: ['cha'],
+    'Core-points': ['core_points', 'corepoints', 'core points', 'core'],
+};
+const ATTRIBUTE_GROUP = /^(core[_ -]?)?(attributes?|attrs?|stats?)$/i;
+/** Where a number really lives: the usual field, or the short name the model gave it. */
+function numberHome(owner, key) {
+    const short = ATTRIBUTE_SHORT_NAMES[key];
+    if (!short || owner[key] !== undefined)
+        return [owner, key];
+    const groups = Object.entries(owner).filter(([name, value]) => ATTRIBUTE_GROUP.test(name) && isRecord(value)).map(([, value]) => value);
+    for (const home of [owner, ...groups]) {
+        for (const name of Object.keys(home)) {
+            if (name.toLowerCase() === key.toLowerCase() || short.includes(name.toLowerCase()))
+                return [home, name];
+        }
+    }
+    return [owner, key];
+}
+/** The attribute as stored, null when the state has none. */
+export function attributeValue(owner, key) {
+    const [home, name] = numberHome(owner, key);
+    const raw = tupleValue(home[name]);
+    if (raw === undefined || raw === null || raw === '' || typeof raw === 'object')
+        return null;
+    return Number.isFinite(Number(raw)) ? Number(raw) : null;
+}
 export function numericValue(owner, key, fallback = 0) {
-    const n = Number(tupleValue(owner[key]));
+    const [home, name] = numberHome(owner, key);
+    const n = Number(tupleValue(home[name]));
     return Number.isFinite(n) ? n : fallback;
 }
 export function setNumeric(owner, key, value) {
-    const current = owner[key];
+    const [home, name] = numberHome(owner, key);
+    const current = home[name];
     if (Array.isArray(current) && current.length >= 2 && typeof current[1] === 'string')
         current[0] = value;
     else
-        owner[key] = value;
+        home[name] = value;
 }
 export function applyEquipmentItemStatDelta(owner, item, direction) {
     for (const [itemKey, statKey] of Object.entries(EQUIP_STAT_MAP)) {
@@ -291,6 +329,9 @@ export function spendCorePoint(owner, attribute) {
  * a new explicit transaction; historical replay never calls it.
  */
 export function recalculateEquipmentDerivedStats(owner) {
+    // Nothing to count from: zeros would overwrite the numbers the model gave this person.
+    if (CORE_POINT_ATTRIBUTES.every(key => attributeValue(owner, key) === null))
+        return;
     const oldMaxHp = numericValue(owner, 'Hp_max', 0);
     const oldMaxMp = numericValue(owner, 'Mp_max', 0);
     const oldMaxSta = numericValue(owner, 'Sta_max', 0);
@@ -433,9 +474,9 @@ export function statusLegacyDeletePath(owner, relativeListPath, itemKey) {
         : ['Familiar', owner.id, parts[0], itemKey];
 }
 const STATUS_SLOT_LABELS = {
-    Outerwear: 'верхнее', Head: 'голова', Torso: 'верх', Legs: 'низ', Underwear: 'бельё', Feet: 'обувь', Extra: 'прочее',
+    Head: 'голова', Outerwear: 'верхнее', Torso: 'верх', Legs: 'низ', Underwear: 'бельё', Feet: 'обувь', Extra: 'прочее',
 };
-/** Garments of one actor, dressed from the outside in and from the head down. */
+/** Garments of one actor from head to feet, each place from the outside in. */
 export function statusGarments(outfit) {
     const order = Object.keys(STATUS_SLOT_LABELS);
     return Object.entries(asRecord(outfit))
@@ -526,42 +567,42 @@ export const VARIABLES_EDITOR_CSS = `
   .ve-toolbar{display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:4;padding:4px 0 8px;background:rgba(0,31,63,.96);}
   .ve-search{flex:1;min-width:0;background:rgba(0,0,0,.22);border:1px solid var(--border-color);color:var(--text-primary);padding:7px 9px;border-radius:5px;outline:none;}
   .ve-search:focus{border-color:var(--accent-primary);box-shadow:0 0 0 1px rgba(0,229,255,.16);}
-  .ve-hint{font-size:.76em;color:var(--text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:0 1 auto;}
+  .ve-hint{font-size:.88em;color:var(--text-secondary);min-width:0;flex:0 1 auto;}
   .ve-tree{display:flex;flex-direction:column;gap:4px;padding-bottom:12px;}
   .ve-node,.ve-leaf{border:1px solid rgba(0,229,255,.18);border-radius:5px;background:rgba(0,12,28,.28);}
   .ve-node>summary{display:flex;align-items:center;gap:6px;min-height:34px;padding:5px 7px;cursor:pointer;list-style:none;}
   .ve-node>summary::-webkit-details-marker{display:none;}
   .ve-node>summary::before{content:'▸';color:var(--text-secondary);width:12px;flex:0 0 12px;}
   .ve-node[open]>summary::before{content:'▾';color:var(--accent-primary);}
-  .ve-key{font-weight:600;color:var(--text-primary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
-  .ve-meta{font-size:.72em;color:var(--text-secondary);opacity:.8;white-space:nowrap;}
-  .ve-count{font-size:.7em;color:var(--text-secondary);border:1px solid rgba(129,212,250,.2);border-radius:10px;padding:1px 6px;}
+  .ve-key{min-width:0;font-weight:600;color:var(--text-primary);overflow-wrap:anywhere;}
+  .ve-meta{font-size:.86em;color:var(--text-secondary);opacity:.85;overflow-wrap:anywhere;}
+  .ve-count{flex:none;font-size:.84em;color:var(--text-secondary);border:1px solid rgba(129,212,250,.2);border-radius:10px;padding:1px 6px;}
   .ve-spacer{flex:1;}
   .ve-actions{display:flex;align-items:center;gap:3px;flex:0 0 auto;}
-  .ve-btn{border:1px solid rgba(0,229,255,.25);background:rgba(0,229,255,.07);color:var(--text-secondary);border-radius:4px;padding:3px 7px;cursor:pointer;font-size:.74em;line-height:1.25;}
+  .ve-btn{border:1px solid rgba(0,229,255,.25);background:rgba(0,229,255,.07);color:var(--text-secondary);border-radius:4px;padding:3px 7px;cursor:pointer;font-size:.88em;line-height:1.25;white-space:nowrap;}
   .ve-btn:hover:not(:disabled){color:var(--accent-primary);border-color:rgba(0,229,255,.55);background:rgba(0,229,255,.12);}
   .ve-btn.danger{color:#ff9a9a;border-color:rgba(255,100,100,.25);background:rgba(255,80,80,.05);}
   .ve-btn.danger:hover:not(:disabled){color:#ff6b6b;border-color:rgba(255,100,100,.55);}
   .ve-btn:disabled{opacity:.35;cursor:not-allowed;}
   .ve-children{display:flex;flex-direction:column;gap:4px;padding:0 6px 6px 18px;}
   .ve-leaf{display:grid;grid-template-columns:minmax(130px,.8fr) minmax(180px,1.4fr) auto;align-items:center;gap:7px;padding:6px 7px;}
-  .ve-value{min-width:0;color:var(--text-primary);overflow:hidden;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;cursor:default;}
+  .ve-value{min-width:0;color:var(--text-primary);overflow:hidden;white-space:pre-wrap;word-break:break-word;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;cursor:default;}
   .ve-value.ve-expanded{display:block;-webkit-line-clamp:unset;}
   .ve-value-empty{color:var(--text-secondary);font-style:italic;opacity:.7;}
   .ve-leaf .ve-actions,.ve-node>summary .ve-actions{opacity:.18;transition:opacity .12s;}
   .ve-leaf:hover .ve-actions,.ve-leaf:focus-within .ve-actions,.ve-node>summary:hover .ve-actions,.ve-node>summary:focus-within .ve-actions{opacity:1;}
-  .ve-type{font-size:.68em;color:var(--text-secondary);opacity:.72;margin-left:5px;}
+  .ve-type{font-size:.84em;color:var(--text-secondary);opacity:.72;margin-left:5px;}
   .ve-empty{padding:16px;text-align:center;color:var(--text-secondary);}
-  .ve-modal-overlay{position:absolute;inset:0;font-size:13.6px;z-index:60000;background:rgba(0,0,0,.76);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;backdrop-filter:blur(2px);}
+  .ve-modal-overlay{position:absolute;inset:0;font-size:15px;z-index:60000;background:rgba(0,0,0,.76);display:flex;align-items:center;justify-content:center;padding:16px;box-sizing:border-box;backdrop-filter:blur(2px);}
   .ve-modal{width:min(520px,calc(100% - 32px));max-height:calc(100% - 32px);overflow:auto;background:#001f3f;border:1px solid var(--accent-primary);border-radius:7px;padding:14px;color:var(--text-primary);box-shadow:0 16px 48px rgba(0,0,0,.48);}
   .ve-modal-title{font-weight:700;color:var(--accent-primary);font-size:1.05em;margin-bottom:10px;padding-bottom:7px;border-bottom:1px solid var(--border-color);}
   .ve-field{display:flex;flex-direction:column;gap:5px;margin:9px 0;}
-  .ve-field>label{font-size:.78em;color:var(--text-secondary);}
+  .ve-field>label{font-size:.9em;color:var(--text-secondary);}
   .ve-input,.ve-textarea,.ve-select{width:100%;box-sizing:border-box;background:rgba(0,0,0,.25);border:1px solid var(--border-color);border-radius:5px;color:var(--text-primary);padding:8px;outline:none;}
   .ve-textarea{min-height:110px;resize:vertical;}
   .ve-modal-actions{display:flex;justify-content:flex-end;gap:7px;margin-top:12px;}
   .ve-error{margin:8px 0 0;padding:7px 9px;border-radius:5px;background:rgba(255,90,90,.12);border:1px solid rgba(255,110,110,.4);color:#ffc4c4;font-size:.86em;}
-  .ve-path{font-size:.7em;color:var(--text-secondary);opacity:.7;word-break:break-all;margin-top:2px;}
+  .ve-path{font-size:.86em;color:var(--text-secondary);opacity:.7;word-break:break-all;margin-top:2px;}
   @media(max-width:680px){.ve-leaf{grid-template-columns:1fr;}.ve-actions{justify-content:flex-start;}.ve-hint{display:none;}}
 `;
 const VE_PROTECTED_ROOT = new Set([
@@ -1127,20 +1168,21 @@ const OV_GRADIENTS = {
 export const OVERVIEW_CSS = `
   #tab-tab-1.tab-content.active { display:flex; flex-direction:column; }
   .ov-defs { position:absolute; width:0; height:0; overflow:hidden; }
-  .ov-grid { flex:1 0 auto; min-height:700px; display:grid; grid-template-columns:250px minmax(0,1fr) 250px; grid-template-rows:auto minmax(0,1fr) auto; gap:8px; color:var(--text-primary); font-size:15px; line-height:1.35; }
+  .ov-grid { flex:1 1 0; min-height:700px; display:grid; grid-template-columns:264px minmax(0,1fr) 264px; grid-template-rows:auto minmax(0,1fr) auto; gap:8px; color:var(--text-primary); font-size:16px; line-height:1.35; }
   .ov-card { min-width:0; min-height:0; background:var(--background-card); border:1px solid var(--border-color); border-radius:8px; padding:10px 12px; overflow:hidden; }
   .ov-col { display:flex; flex-direction:column; gap:8px; min-width:0; min-height:0; }
   .ov-muted { color:var(--text-secondary); }
   .ov-ellip { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .ov-cap { flex:none; font-size:12px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--text-secondary); }
-  .ov-head { flex:none; display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding-bottom:5px; margin-bottom:2px; border-bottom:1px solid var(--border-color); color:var(--accent-primary); font-size:14px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
+  .ov-cap { flex:none; font-size:13px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--text-secondary); }
+  .ov-head { flex:none; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:0 14px; padding-bottom:5px; margin-bottom:2px; border-bottom:1px solid var(--border-color); color:var(--accent-primary); font-size:15px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
   .ov-head.ov-head-solo { padding-bottom:0; margin-bottom:0; border-bottom:0; }
-  .ov-head-note { min-width:0; color:var(--text-secondary); font-size:13px; font-weight:400; letter-spacing:0; text-transform:none; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ov-head-note { min-width:0; color:var(--text-secondary); font-size:14.5px; font-weight:400; letter-spacing:0; text-transform:none; }
 
-  .ov-world { grid-column:1/-1; height:46px; padding:0 14px; display:flex; align-items:center; gap:14px; white-space:nowrap; }
-  .ov-world-time { color:#f3fbff; font:700 20px/1 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  .ov-world { grid-column:1/-1; min-height:46px; padding:7px 14px; box-sizing:border-box; display:flex; align-items:center; gap:14px; line-height:1.25; }
+  .ov-world > span { min-width:0; overflow-wrap:anywhere; }
+  .ov-world > .ov-world-time { flex:none; color:#f3fbff; font:700 21px/1 ui-monospace,SFMono-Regular,Consolas,monospace; }
+  .ov-world > .ov-sep { align-self:center; height:22px; }
   .ov-sep { flex:none; width:1px; height:20px; background:var(--border-color); }
-  .ov-world-loc { flex:1; }
 
   .ov-hero { flex:none; display:flex; flex-direction:column; gap:10px; }
   .ov-id { display:flex; align-items:center; gap:10px; min-width:0; }
@@ -1151,10 +1193,10 @@ export const OVERVIEW_CSS = `
   .ov-avatar .ov-avatar-edit { width:20px; height:20px; right:-5px; bottom:-5px; font-size:11px; opacity:0; transition:opacity .15s; }
   .ov-avatar:hover .ov-avatar-edit, .ov-avatar .ov-avatar-edit:focus-visible { opacity:1; }
   .ov-name-row { display:flex; align-items:center; gap:7px; min-width:0; }
-  .ov-name { color:#f3fbff; font-size:17px; font-weight:700; }
+  .ov-name { min-width:0; color:#f3fbff; font-size:18px; font-weight:700; line-height:1.2; overflow-wrap:break-word; hyphens:auto; }
   .ov-info { flex:none; width:18px; height:18px; padding:0; display:grid; place-items:center; border:1px solid var(--border-color); border-radius:50%; background:transparent; color:var(--text-secondary); font:italic 700 11px/1 Georgia,serif; cursor:pointer; }
   .ov-info:hover { border-color:var(--accent-primary); color:var(--accent-primary); }
-  .ov-sub { color:var(--text-secondary); font-size:13px; }
+  .ov-sub { color:var(--text-secondary); font-size:14px; }
   .ov-caps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
   .ov-capsule { display:grid; grid-template-columns:30px minmax(0,1fr); column-gap:7px; row-gap:4px; align-items:center; min-width:0; }
   .ov-capsule-track { position:relative; width:30px; height:100px; overflow:hidden; border:1px solid rgba(196,239,249,.46); border-radius:16px; background:rgba(127,163,175,.42); box-shadow:inset 0 0 0 1px rgba(0,0,0,.12); }
@@ -1164,64 +1206,90 @@ export const OVERVIEW_CSS = `
   .ov-st { background:linear-gradient(180deg,#69e8aa,#2fcf82); }
   .ov-capsule-num { min-width:0; color:#eefaff; font:700 15px/1.15 ui-monospace,SFMono-Regular,Consolas,monospace; }
   .ov-capsule-num small { display:block; margin-top:8px; color:#8fc6d8; font-size:15px; font-weight:500; }
-  .ov-capsule-name { grid-column:1/-1; padding-left:4px; color:var(--text-secondary); font-size:13px; font-weight:700; }
+  .ov-capsule-name { grid-column:1/-1; padding-left:4px; color:var(--text-secondary); font-size:14px; font-weight:700; }
   .ov-attrs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px 12px; padding-top:9px; border-top:1px solid var(--border-color); }
-  .ov-attr { display:flex; justify-content:space-between; align-items:baseline; font-size:13px; }
+  .ov-attr { display:flex; justify-content:space-between; align-items:baseline; font-size:14px; }
   .ov-attr span { color:var(--text-secondary); }
-  .ov-attr b { color:#f3fbff; font-size:15px; }
+  .ov-attr b { color:#f3fbff; font-size:16px; }
 
-  .ov-kit { flex:1; display:flex; flex-direction:column; gap:10px; }
+  .ov-kit { flex:1; display:flex; flex-direction:column; gap:10px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
+  .ov-kit > * { flex:none; }
   .ov-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 8px; min-width:0; }
-  .ov-cond { padding:0 6px; border:1px solid var(--border-color); border-radius:4px; font-size:13px; }
+  .ov-cond { min-width:0; padding:1px 7px; border:1px solid var(--border-color); border-radius:4px; font-size:14.5px; line-height:1.3; overflow-wrap:anywhere; }
   .ov-cond.sev-moderate { border-color:rgba(255,213,79,.6); color:#ffe082; }
   .ov-cond.sev-high { border-color:rgba(255,138,128,.7); color:#ffb4ab; }
-  .ov-list { display:flex; flex-direction:column; gap:3px; min-height:0; overflow-y:auto; }
+  .ov-list { display:flex; flex-direction:column; gap:4px; overflow-wrap:anywhere; line-height:1.25; }
+  .ov-worn { padding-left:10px; text-indent:-10px; }
+  .ov-worn::before { content:'·'; display:inline-block; width:10px; text-indent:0; color:var(--accent-primary); font-weight:700; }
 
   .ov-scene { flex:none; display:flex; flex-direction:column; gap:7px; padding:9px 12px; }
-  .ov-focus { flex:1; color:#f3fbff; font-size:16px; font-weight:700; }
-  .ov-scene .ov-line { flex-wrap:nowrap; align-items:center; }
-  .ov-chips { display:flex; gap:6px; min-width:0; overflow:hidden; }
-  .ov-chip { min-width:0; max-width:100%; padding:1px 10px; border:1px solid rgba(0,229,255,.35); border-radius:12px; background:rgba(0,229,255,.06); font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .ov-focus { flex:1; min-width:0; color:#f3fbff; font-size:17px; font-weight:700; line-height:1.3; overflow-wrap:anywhere; }
+  .ov-scene .ov-line { flex-wrap:nowrap; align-items:baseline; }
+  .ov-chips { display:flex; flex-wrap:wrap; gap:5px 6px; min-width:0; }
+  .ov-chip { min-width:0; max-width:100%; box-sizing:border-box; padding:1px 11px; border:1px solid rgba(0,229,255,.35); border-radius:13px; background:rgba(0,229,255,.06); font-size:15px; overflow-wrap:anywhere; }
   .ov-chip span { color:var(--text-secondary); }
 
-  .ov-fams { flex:1; display:flex; flex-direction:column; padding:9px 12px; }
-  .ov-fam-list { flex:1; min-height:0; display:flex; flex-direction:column; overflow-y:auto; }
-  .ov-fam { flex:1 1 0; min-height:82px; max-height:124px; display:grid; grid-template-columns:172px 180px 92px minmax(0,1fr); column-gap:12px; align-items:center; border-top:1px dashed rgba(255,255,255,.1); cursor:pointer; }
+  .ov-fams { flex:1; container:fams / size; display:flex; flex-direction:column; padding:9px 12px; }
+  .ov-fam-list { flex:1; min-height:0; display:flex; flex-direction:column; justify-content:safe space-evenly; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
+  .ov-fam { flex:0 0 auto; padding:8px 0; display:grid; grid-template-columns:minmax(0,1fr) 190px 104px; gap:6px 16px; align-items:center; border-top:1px dashed rgba(255,255,255,.1); cursor:pointer; }
   .ov-fam:first-child { border-top:0; }
   .ov-fam:hover { background:rgba(0,229,255,.04); }
-  .ov-npc { flex:none; min-height:0; max-height:none; padding:9px 0; grid-template-columns:250px minmax(0,1fr); align-items:start; cursor:default; }
-  .ov-npc .ov-who { align-items:flex-start; }
-  .ov-clamp2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:normal; }
-  .ov-npc:hover { background:transparent; }
-  .ov-who { display:flex; align-items:center; gap:9px; min-width:0; }
-  .ov-face { position:relative; flex:none; width:36px; height:36px; overflow:hidden; display:grid; place-items:center; border:1px solid var(--accent-primary); border-radius:50%; background:rgba(0,229,255,.05); color:var(--text-secondary); font-size:15px; font-weight:700; }
-  .ov-face img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; cursor:zoom-in; }
-  .ov-who-text { min-width:0; }
+  .ov-who { display:flex; align-items:center; gap:11px; min-width:0; }
+  .ov-face { position:relative; flex:none; width:44px; height:44px; overflow:hidden; display:grid; place-items:center; border:1px solid var(--accent-primary); border-radius:50%; background:rgba(0,229,255,.05); color:var(--text-secondary); font-size:17px; font-weight:700; }
+  .ov-face img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:50% 15%; cursor:zoom-in; }
+  .ov-who-text { min-width:0; overflow-wrap:anywhere; line-height:1.28; }
   .ov-who-name { color:#f3fbff; font-weight:700; }
-  .ov-who-where { color:var(--text-secondary); font-size:13px; }
-  .ov-bars { display:flex; flex-direction:column; gap:5px; }
-  .ov-bar { display:grid; grid-template-columns:22px minmax(0,1fr) 64px; align-items:center; gap:6px; font-size:13px; }
+  .ov-who-where { color:var(--text-secondary); font-size:14.5px; }
+  .ov-who-text .ov-mood { margin-top:3px; }
+  /* One or two familiars get the room there is: a real portrait and labelled needs. */
+  .ov-fam.ov-pair { flex:1 1 0; min-height:190px; max-height:330px; grid-template-columns:auto minmax(0,1fr) 196px; grid-template-rows:auto minmax(0,1fr); align-items:start; }
+  .ov-fam.ov-solo { flex:1 1 0; min-height:250px; max-height:none; grid-template-columns:auto minmax(0,1fr); grid-template-rows:repeat(4,auto); align-content:space-evenly; gap:12px 20px; align-items:start; }
+  .ov-fam.ov-big > .ov-face { grid-row:1/-1; width:72px; height:72px; font-size:28px; }
+  .ov-fam.ov-big > .ov-face.ov-photo { align-self:stretch; width:150px; height:auto; border-radius:8px; }
+  .ov-fam.ov-solo > .ov-face.ov-photo { width:250px; margin:8px 0; }
+  .ov-solo .fm-bond { padding-top:10px; border-top:1px dashed rgba(255,255,255,.12); }
+  .ov-solo .fm-axes { gap:8px; }
+  @container fams (max-height:560px) { .ov-solo .fm-said { display:none; } }
+  @container fams (max-height:500px) { .ov-solo .fm-bond { display:none; } }
+  .ov-fam.ov-pair > .ov-who-text { grid-column:2/-1; }
+  .ov-big .ov-who-name { font-size:19px; }
+  .ov-big .ov-who-where, .ov-big .ov-mood { font-size:15.5px; }
+  .ov-big .ov-bars { gap:9px; }
+  .ov-big .ov-bar { font-size:15px; }
+  .ov-big .ov-bar-track { height:9px; border-radius:5px; }
+  .ov-big .ov-bar-val { font-size:14.5px; }
+  .ov-solo .ov-needs { grid-template-columns:repeat(2,minmax(min-content,1fr)); gap:14px 18px; }
+  .ov-solo .ov-need { gap:10px; font-size:18px; }
+  .ov-solo .ov-need .ov-vessel { width:30px; height:30px; }
+  .ov-solo .ov-need .ov-vessel-line { stroke-width:2.6; }
+  .ov-need-name { flex:1; color:var(--text-secondary); font-size:15.5px; font-weight:400; }
+  .ov-need-name small { display:block; color:#cfe8f0; font-size:14px; }
+  .ov-npc { max-height:none; flex:none; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; cursor:default; }
+  .ov-npc:hover { background:transparent; }
+  .ov-clamp2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:normal; }
+  .ov-bars { display:flex; flex-direction:column; gap:5px; min-width:0; }
+  .ov-bar { display:grid; grid-template-columns:24px minmax(0,1fr) minmax(64px,auto); align-items:center; gap:7px; font-size:14px; }
   .ov-bar > span:first-child { color:var(--text-secondary); font-weight:700; }
   .ov-bar-track { height:6px; overflow:hidden; border-radius:3px; background:rgba(0,0,0,.5); }
   .ov-bar-fill { width:0; height:100%; border-radius:3px; transition:width .9s cubic-bezier(.22,.8,.3,1); }
-  .ov-bar-val { color:#cfe8f0; font:12.5px/1 ui-monospace,SFMono-Regular,Consolas,monospace; text-align:right; white-space:nowrap; }
+  .ov-bar-val { color:#cfe8f0; font:13.5px/1 ui-monospace,SFMono-Regular,Consolas,monospace; text-align:right; white-space:nowrap; }
   .ov-needs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 8px; }
-  .ov-need { display:inline-flex; align-items:center; gap:5px; color:#f3fbff; font-size:14px; font-weight:700; }
-  .ov-mood { min-width:0; font-size:14px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .ov-need { display:flex; align-items:center; gap:6px; color:#f3fbff; font-size:15px; font-weight:700; }
+  .ov-mood { min-width:0; font-size:15px; line-height:1.3; overflow-wrap:anywhere; }
   .ov-mood span { color:var(--text-secondary); }
-  .ov-empty { color:#90a4ae; font-size:14px; padding:8px 0; }
+  .ov-empty { color:#90a4ae; font-size:15px; padding:8px 0; }
 
   .ov-phys { display:flex; flex-direction:column; padding:9px 12px; }
   .ov-phys-row { flex:1; min-height:0; display:flex; align-items:center; gap:10px; border-bottom:1px dashed rgba(255,255,255,.1); }
   .ov-phys-row:last-child { border-bottom:0; }
-  .ov-phys-text { flex:1; min-width:0; }
-  .ov-phys-band { color:#cfe8f0; font-size:13px; }
+  .ov-phys-text { flex:1; min-width:min-content; }
+  .ov-phys-band { color:#cfe8f0; font-size:14.5px; line-height:1.2; }
   .ov-phys-num { color:#f3fbff; font:700 20px/1 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:nowrap; }
-  .ov-phys-num small { color:var(--text-secondary); font-size:12px; font-weight:400; }
+  .ov-phys-num small { color:var(--text-secondary); font-size:13px; font-weight:400; }
   .ov-phys-num.ov-stack { display:flex; flex-direction:column; align-items:flex-end; gap:3px; }
   .ov-body { flex:none; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; padding-top:8px; font-size:14px; }
   .ov-body b { color:#f3fbff; font-size:15px; }
-  .ov-buffs { padding:0; border:0; background:transparent; color:var(--text-secondary); font:inherit; font-size:13px; text-decoration:underline dotted rgba(129,212,250,.5); text-underline-offset:3px; cursor:pointer; }
+  .ov-buffs { padding:0; border:0; background:transparent; color:var(--text-secondary); font:inherit; font-size:14.5px; text-align:left; text-decoration:underline dotted rgba(129,212,250,.5); text-underline-offset:3px; cursor:pointer; }
   .ov-buffs:hover { color:var(--accent-primary); }
 
   .ov-vessel { flex:none; width:40px; height:40px; overflow:visible; }
@@ -1233,30 +1301,34 @@ export const OVERVIEW_CSS = `
   .ov-fill { transition:transform .9s cubic-bezier(.22,.8,.3,1); }
 
   .ov-quests { grid-column:1/-1; display:flex; flex-direction:column; gap:6px; padding:9px 12px; }
-  .ov-quest-list { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 16px) / 3); gap:8px; overflow-x:auto; }
-  .ov-quest { position:relative; min-width:0; display:flex; flex-direction:column; gap:3px; padding:7px 10px; border-left:3px solid var(--accent-primary); border-radius:4px; background:rgba(255,255,255,.05); cursor:pointer; }
+  .ov-quest-list { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 8px * (var(--ov-quests,3) - 1)) / var(--ov-quests,3)); gap:8px; overflow-x:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
+  .ov-quest { position:relative; min-width:0; box-sizing:border-box; display:flex; flex-direction:column; gap:3px; padding:7px 10px; border-left:3px solid var(--accent-primary); border-radius:4px; background:rgba(255,255,255,.05); cursor:pointer; }
   .ov-quest:hover { background:rgba(0,229,255,.07); }
-  .ov-quest-top { display:flex; align-items:baseline; gap:8px; min-width:0; padding-right:20px; }
-  .ov-quest-title { color:#f3fbff; font-weight:700; }
-  .ov-quest-diff { flex:none; padding:1px 6px; border-radius:4px; background:#333; font-size:12px; }
-  .ov-quest-desc { color:var(--text-secondary); font-size:13.5px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-  .ov-quest-reward { color:#ffd700; font-size:13px; }
+  .ov-quest-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; min-width:0; padding-right:20px; }
+  .ov-quest-title { min-width:0; color:#f3fbff; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
+  .ov-quest-diff { flex:none; padding:1px 6px; border-radius:4px; background:#333; font-size:13.5px; }
+  .ov-quest-desc { color:var(--text-secondary); font-size:15px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .ov-quest-reward { color:#ffd700; font-size:14.5px; overflow-wrap:anywhere; }
   .ov-quest-del { position:absolute; top:5px; right:6px; padding:0 6px; border:1px solid rgba(255,100,100,.4); border-radius:4px; background:rgba(255,100,100,.2); color:#ff6b6b; font-size:13px; line-height:16px; cursor:pointer; opacity:0; transition:opacity .15s; }
   .ov-quest:hover .ov-quest-del, .ov-quest-del:focus-visible { opacity:1; }
   .ov-quest-del:disabled { display:none; }
 
-  @container (max-width:1100px) {
-    .ov-grid { grid-template-columns:232px minmax(0,1fr) 232px; }
-    .ov-fam { grid-template-columns:150px minmax(0,1fr) 96px; column-gap:10px; row-gap:3px; align-content:center; }
-    .ov-fam > .ov-who { grid-row:span 2; }
-    .ov-fam > .ov-mood { grid-column:2/-1; -webkit-line-clamp:1; }
-    .ov-npc > .ov-who { grid-row:auto; }
-    .ov-npc > .ov-mood { grid-column:auto; -webkit-line-clamp:3; }
-    .ov-npc { grid-template-columns:200px minmax(0,1fr); }
+  @container panel (max-width:1100px) {
+    .ov-grid { grid-template-columns:236px minmax(0,1fr) 232px; }
+    .ov-phys-row { gap:8px; }
+    .ov-phys-num { font-size:18px; }
+    .ov-fam { grid-template-columns:minmax(0,1fr) 104px; }
+    .ov-fam:not(.ov-big) > .ov-who { grid-column:1/-1; }
+    .ov-fam.ov-pair { grid-template-columns:auto minmax(0,1fr) 104px; }
+    .ov-fam.ov-solo > .ov-face.ov-photo { width:150px; }
+    .ov-solo .ov-needs { grid-template-columns:minmax(0,1fr); gap:8px; }
+    .ov-npc { grid-template-columns:minmax(0,1fr); }
   }
-  @container (max-width:900px) {
-    .ov-grid { min-height:0; grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:none; }
+  @container panel (max-width:900px) {
+    .ov-grid { flex:none; min-height:0; grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:none; }
+    .ov-fams { container-type:normal; }
     .ov-world, .ov-quests, .ov-center { grid-column:1/-1; }
+    .ov-world { flex-wrap:wrap; gap:4px 14px; }
     .ov-quest-list { grid-auto-flow:row; grid-auto-columns:auto; }
   }
 `;
@@ -1307,8 +1379,12 @@ const OV_NEED_WORDS = {
     hunger: ['нет', 'лёгкий', 'заметный', 'сильный', 'на грани', 'предел'],
     arousal: ['нейтрально', 'слабое', 'умеренное', 'сильное', 'на грани оргазма', 'порог'],
 };
+/** The four needs every body has, in the order they are shown. */
+export const OV_NEEDS = [
+    ['bladder', 'Bladder', 'Пузырь'], ['thirst', 'Thirst', 'Жажда'], ['hunger', 'Hunger', 'Голод'], ['arousal', 'Arousal', 'Возбуждение'],
+];
 /** Preset bands: 0 | 1–3 | 4–6 | 7–8 | 9 | 10. */
-function ovBand(kind, value) {
+export function ovBand(kind, value) {
     if (value === null)
         return '—';
     const level = Math.round(Math.max(0, Math.min(10, value)));
@@ -1390,12 +1466,10 @@ function ovWorld(state) {
     card.appendChild(ovEl('span', 'ov-sep'));
     card.appendChild(ovEl('span', '', ovStr(state.World, 'Weather') || '—'));
     card.appendChild(ovEl('span', 'ov-sep'));
-    const location = ovEl('span', 'ov-world-loc ov-ellip', ovStr(state.World, 'Location') || '—');
-    location.title = location.textContent || '';
-    card.appendChild(location);
+    card.appendChild(ovEl('span', '', ovStr(state.World, 'Location') || '—'));
     return card;
 }
-function ovCapsule(name, cls, key, current, maximum) {
+export function ovCapsule(name, cls, key, current, maximum) {
     const box = ovEl('div', 'ov-capsule');
     const track = ovEl('div', 'ov-capsule-track');
     const fill = ovEl('div', 'ov-capsule-fill ' + cls);
@@ -1425,8 +1499,7 @@ function ovHero(state, hooks) {
     const text = ovEl('div');
     text.style.minWidth = '0';
     const nameRow = ovEl('div', 'ov-name-row');
-    const nameElement = ovEl('span', 'ov-name ov-ellip', name);
-    nameElement.title = name;
+    const nameElement = ovEl('span', 'ov-name', name);
     const info = ovEl('button', 'ov-info', 'i');
     info.type = 'button';
     info.title = 'Подробнее о персонаже';
@@ -1445,7 +1518,7 @@ function ovHero(state, hooks) {
         hooks.showDetail(name, details);
     });
     nameRow.append(nameElement, info);
-    const sub = ovEl('div', 'ov-sub ov-ellip', 'LVL ' + ovShown(ovNum(main, 'Level')) + ' · EXP ' + ovShown(ovNum(main, 'Exp')) + ' · CORE ' + ovShown(ovNum(main, 'Core-points')));
+    const sub = ovEl('div', 'ov-sub', 'LVL ' + ovShown(ovNum(main, 'Level')) + ' · EXP ' + ovShown(ovNum(main, 'Exp')) + ' · CORE ' + ovShown(ovNum(main, 'Core-points')));
     text.append(nameRow, sub);
     id.append(avatar, text);
     const caps = ovEl('div', 'ov-caps');
@@ -1490,12 +1563,11 @@ function ovKit(state) {
         list.appendChild(ovEl('span', 'ov-muted', 'ничего'));
     for (const item of worn) {
         // The column is narrow: the colour in brackets stays in the hint.
-        const line = ovEl('span', 'ov-ellip', item.name.replace(/\s*\([^()]*\)$/, '') || item.name);
+        const line = ovEl('span', 'ov-worn', item.name.replace(/\s*\([^()]*\)$/, '') || item.name);
         line.title = [item.name, item.look, item.state].filter(Boolean).join('\n');
         list.appendChild(line);
     }
     wornBox.appendChild(list);
-    wornBox.style.minHeight = '0';
     card.append(condLine, wornBox);
     return card;
 }
@@ -1512,19 +1584,13 @@ function ovSceneNpcs(state) {
         };
     });
 }
-function ovShortRole(role) {
-    const head = role.split(/[;,(.]/)[0].trim();
-    return head.length > 32 ? head.slice(0, 31).trimEnd() + '…' : head;
-}
 function ovScene(state, npcs, withChips) {
     const card = ovEl('section', 'ov-card ov-scene');
     const scene = asRecord(asRecord(state.Narrative).Scene);
     const focusLine = ovEl('div', 'ov-line');
     focusLine.appendChild(ovEl('span', 'ov-cap', 'Сцена'));
     const focusText = statusText(scene.Focus, '').trim();
-    const focus = ovEl('span', 'ov-focus ov-ellip', focusText || '—');
-    focus.title = focusText;
-    focusLine.appendChild(focus);
+    focusLine.appendChild(ovEl('span', 'ov-focus', focusText || '—'));
     card.appendChild(focusLine);
     if (withChips) {
         const line = ovEl('div', 'ov-line');
@@ -1534,8 +1600,9 @@ function ovScene(state, npcs, withChips) {
             chips.appendChild(ovEl('span', 'ov-muted', 'никого'));
         for (const npc of npcs) {
             const chip = ovEl('span', 'ov-chip', npc.name);
-            const role = ovShortRole(npc.role);
-            if (role)
+            // A short role reads on the chip; a long one stays in the hint.
+            const role = npc.role.split(/[;,(.]/)[0].trim();
+            if (role && role.length <= 32)
                 chip.appendChild(ovEl('span', '', ' · ' + role));
             chip.title = [npc.name, npc.role, npc.where].filter(Boolean).join('\n');
             chips.appendChild(chip);
@@ -1546,7 +1613,7 @@ function ovScene(state, npcs, withChips) {
     return card;
 }
 function ovFace(name, src, hooks) {
-    const face = ovEl('div', 'ov-face', name.slice(0, 1).toUpperCase());
+    const face = ovEl('div', 'ov-face' + (src ? ' ov-photo' : ''), name.slice(0, 1).toUpperCase());
     if (src) {
         const image = ovEl('img');
         image.src = src;
@@ -1582,14 +1649,10 @@ function ovFamiliars(state, npcs, hooks) {
             const row = ovEl('div', 'ov-fam ov-npc');
             const who = ovEl('div', 'ov-who');
             const text = ovEl('div', 'ov-who-text');
-            text.append(ovEl('div', 'ov-who-name ov-ellip', npc.name));
-            const role = ovEl('div', 'ov-who-where ov-clamp2', npc.role || '—');
-            role.title = npc.role;
-            text.appendChild(role);
+            text.append(ovEl('div', 'ov-who-name', npc.name), ovEl('div', 'ov-who-where', npc.role || '—'));
             who.append(ovFace(npc.name, '', hooks), text);
             const where = ovEl('div', 'ov-mood');
             where.append(ovEl('span', '', 'Где: '), document.createTextNode(npc.where || '—'));
-            where.title = npc.where;
             row.append(who, where);
             list.appendChild(row);
         }
@@ -1597,44 +1660,53 @@ function ovFamiliars(state, npcs, hooks) {
         return card;
     }
     head.appendChild(ovEl('span', '', 'Фамильяры · ' + entries.length));
+    const solo = entries.length === 1, big = entries.length <= 2;
     for (const { id, member } of entries) {
         const name = familiarDisplayName(member, id);
-        const row = ovEl('div', 'ov-fam');
+        const row = ovEl('div', 'ov-fam' + (big ? ' ov-big' : '') + (solo ? ' ov-solo' : big ? ' ov-pair' : ''));
         row.title = 'Открыть на вкладке Familiars';
         row.addEventListener('click', () => hooks.openFamiliar(id));
-        const who = ovEl('div', 'ov-who');
         const text = ovEl('div', 'ov-who-text');
-        text.appendChild(ovEl('div', 'ov-who-name ov-ellip', name));
+        text.appendChild(ovEl('div', 'ov-who-name', name));
         const location = ovStr(member, 'Location');
         const present = ovGet(member, 'Is_present') === true;
-        const whereText = location && location !== 'Unspecified' ? location : present ? 'рядом' : '—';
-        const where = ovEl('div', 'ov-who-where ov-ellip', whereText);
-        where.title = whereText;
-        text.appendChild(where);
-        who.append(ovFace(name, hooks.imageFor('Familiar.' + id + '.Image'), hooks), text);
-        const bars = ovEl('div', 'ov-bars');
-        bars.append(ovBar('HP', 'bar-red', 'fam:' + id + ':hp', ovNum(member, 'Hp_curr'), ovNum(member, 'Hp_max')), ovBar('ST', 'bar-green', 'fam:' + id + ':st', ovNum(member, 'Sta_curr'), ovNum(member, 'Sta_max')), ovBar('MP', 'bar-blue', 'fam:' + id + ':mp', ovNum(member, 'Mp_curr'), ovNum(member, 'Mp_max')));
-        const needs = ovEl('div', 'ov-needs');
-        const needSpecs = [
-            ['bladder', 'Bladder', 'Пузырь'], ['thirst', 'Thirst', 'Жажда'],
-            ['hunger', 'Hunger', 'Голод'], ['arousal', 'Arousal', 'Возбуждение'],
-        ];
-        for (const [kind, field, label] of needSpecs) {
-            const value = ovNum(member, 'Physiology.' + field);
-            const need = ovEl('span', 'ov-need');
-            need.title = label + ': ' + ovShown(value);
-            need.append(ovVessel(kind, 'fam:' + id + ':' + kind, ovNeedPct(value), true), ovEl('span', '', ovShown(value)));
-            needs.appendChild(need);
-        }
+        text.appendChild(ovEl('div', 'ov-who-where', location && location !== 'Unspecified' ? location : present ? 'рядом' : 'неизвестно где'));
         const moods = Object.values(asRecord(member.MentalStates))
             .filter(isRecord)
             .filter(entry => statusText(entry.Status, 'active') !== 'resolved')
             .map(entry => statusText(entry.State, '').trim())
             .filter(Boolean);
-        const mood = ovEl('div', 'ov-mood');
-        mood.append(ovEl('span', '', 'Настрой: '), document.createTextNode(moods.join(', ') || '—'));
-        mood.title = moods.join(', ');
-        row.append(who, bars, needs, mood);
+        if (moods.length) {
+            const mood = ovEl('div', 'ov-mood');
+            mood.append(ovEl('span', '', 'Настрой: '), document.createTextNode(moods.join('; ')));
+            text.appendChild(mood);
+        }
+        const face = ovFace(name, hooks.imageFor('Familiar.' + id + '.Image'), hooks);
+        const bars = ovEl('div', 'ov-bars');
+        bars.append(ovBar('HP', 'bar-red', 'fam:' + id + ':hp', ovNum(member, 'Hp_curr'), ovNum(member, 'Hp_max')), ovBar('ST', 'bar-green', 'fam:' + id + ':st', ovNum(member, 'Sta_curr'), ovNum(member, 'Sta_max')), ovBar('MP', 'bar-blue', 'fam:' + id + ':mp', ovNum(member, 'Mp_curr'), ovNum(member, 'Mp_max')));
+        const needs = ovEl('div', 'ov-needs');
+        for (const [kind, field, label] of OV_NEEDS) {
+            const value = ovNum(member, 'Physiology.' + field);
+            const need = ovEl('span', 'ov-need');
+            need.title = label + ': ' + ovShown(value);
+            need.appendChild(ovVessel(kind, 'fam:' + id + ':' + kind, ovNeedPct(value), true));
+            if (solo) {
+                const word = ovEl('span', 'ov-need-name', label);
+                word.appendChild(ovEl('small', '', ovBand(kind, value)));
+                need.appendChild(word);
+            }
+            need.appendChild(ovEl('span', '', ovShown(value)));
+            needs.appendChild(need);
+        }
+        if (solo)
+            row.append(face, text, bars, needs, hooks.bond(id));
+        else if (big)
+            row.append(face, text, bars, needs);
+        else {
+            const who = ovEl('div', 'ov-who');
+            who.append(face, text);
+            row.append(who, bars, needs);
+        }
         list.appendChild(row);
     }
     card.append(head, list);
@@ -1643,7 +1715,7 @@ function ovFamiliars(state, npcs, hooks) {
 function ovPhysRow(kind, label, band, pct, value) {
     const row = ovEl('div', 'ov-phys-row');
     const text = ovEl('div', 'ov-phys-text');
-    text.append(ovEl('div', 'ov-cap', label), ovEl('div', 'ov-phys-band ov-ellip', band));
+    text.append(ovEl('div', 'ov-cap', label), ovEl('div', 'ov-phys-band', band));
     row.append(ovVessel(kind, 'phys:' + kind, pct), text, value);
     return row;
 }
@@ -1723,15 +1795,14 @@ function ovQuests(state, hooks) {
         return card;
     }
     const list = ovEl('div', 'ov-quest-list');
+    list.style.setProperty('--ov-quests', String(Math.min(3, quests.length)));
     for (const [key, raw] of quests) {
         const quest = raw;
         const title = statusText(quest.Name ?? quest.Title ?? quest.name, '').trim() || key.replace(/_+/g, ' ').trim();
         const item = ovEl('div', 'ov-quest');
         item.addEventListener('click', () => hooks.showDetail(title, quest));
         const top = ovEl('div', 'ov-quest-top');
-        const titleElement = ovEl('span', 'ov-quest-title ov-ellip', title);
-        titleElement.title = title;
-        top.appendChild(titleElement);
+        top.appendChild(ovEl('span', 'ov-quest-title', title));
         const difficulty = statusText(quest.Difficulty, '').trim();
         if (difficulty)
             top.appendChild(ovEl('span', 'ov-quest-diff', difficulty));
@@ -1741,9 +1812,7 @@ function ovQuests(state, hooks) {
             item.appendChild(ovEl('div', 'ov-quest-desc', desc));
         const reward = statusText(quest.Reward, '').trim();
         if (reward && !/^[—–-]+$/.test(reward)) {
-            const rewardElement = ovEl('div', 'ov-quest-reward ov-ellip', '🏆 ' + reward);
-            rewardElement.title = reward;
-            item.appendChild(rewardElement);
+            item.appendChild(ovEl('div', 'ov-quest-reward', '🏆 ' + reward));
         }
         const remove = ovEl('button', 'ov-quest-del', '×');
         remove.type = 'button';
@@ -1788,37 +1857,387 @@ export function renderOverview(tab, state, hooks) {
     ovAnimateFills(tab);
 }
 
+// ---- bundled from dist/src/lumi/statusmenu-detail.js ----
+/**
+ * The window behind every record: the whole text, and a form with a field for
+ * each kind of value. A date is a date and a time, a list is a list, a level
+ * out of three is a choice; nobody edits JSON by hand.
+ */
+export const DETAIL_CSS = `
+  #detail-content { max-width:660px; padding:20px 22px; box-sizing:border-box; font-size:15px; line-height:1.4; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; outline:none; }
+  #detail-title { margin:0 0 4px; padding-right:34px; font-size:20px; line-height:1.25; overflow-wrap:anywhere; }
+  .dt-rows { display:flex; flex-direction:column; }
+  .dt-row { display:grid; grid-template-columns:148px minmax(0,1fr); gap:4px 16px; padding:9px 0; border-top:1px dashed rgba(255,255,255,.12); }
+  .dt-row:first-child { border-top:0; }
+  .dt-label { color:var(--text-secondary); overflow-wrap:anywhere; }
+  .dt-value { min-width:0; color:#f3fbff; white-space:pre-wrap; overflow-wrap:anywhere; }
+  .dt-value ul { margin:0; padding-left:18px; }
+  .dt-sub { grid-column:1/-1; padding-left:14px; border-left:2px solid rgba(0,229,255,.25); }
+  .dt-empty { padding:10px 0; color:#90a4ae; }
+  .dt-form .dt-row { align-items:start; border-top:0; padding:6px 0; }
+  .dt-form .dt-label { padding-top:8px; }
+  .dt-input { width:100%; min-width:0; box-sizing:border-box; padding:7px 10px; border:1px solid var(--border-color); border-radius:6px; background:rgba(0,0,0,.28); color:#f3fbff; font:inherit; outline:none; }
+  .dt-input:focus { border-color:var(--accent-primary); box-shadow:0 0 0 1px rgba(0,229,255,.25); }
+  .dt-input.dt-wrong { border-color:#ff8a80; }
+  textarea.dt-input { display:block; resize:none; overflow:hidden; line-height:1.4; }
+  select.dt-input { cursor:pointer; }
+  select.dt-input option { background:#001f3f; color:#f3fbff; }
+  .dt-number { max-width:150px; }
+  .dt-when { display:grid; grid-template-columns:minmax(0,1fr) 104px; gap:8px; }
+  .dt-check { display:inline-flex; align-items:center; gap:8px; padding-top:7px; cursor:pointer; }
+  .dt-check input { width:18px; height:18px; margin:0; accent-color:#00e5ff; cursor:inherit; }
+  .dt-list { display:flex; flex-direction:column; gap:6px; }
+  .dt-item { display:grid; grid-template-columns:minmax(0,1fr) 30px; gap:6px; align-items:start; }
+  .dt-mini { height:34px; padding:0; border:1px solid rgba(255,100,100,.4); border-radius:6px; background:rgba(255,100,100,.1); color:#ff8a8a; font:inherit; cursor:pointer; }
+  .dt-add { justify-self:start; padding:5px 12px; border:1px dashed rgba(0,229,255,.45); border-radius:6px; background:transparent; color:#b3ecff; font:inherit; font-size:14px; cursor:pointer; }
+  .dt-add:hover { border-color:var(--accent-primary); color:#f3fbff; }
+  .dt-acts { position:sticky; bottom:-20px; display:flex; justify-content:flex-end; gap:8px; margin:8px -22px -20px; padding:12px 22px 16px; border-top:1px solid rgba(0,229,255,.2); background:#001f3f; }
+  .dt-btn { padding:7px 18px; border:1px solid rgba(0,229,255,.45); border-radius:6px; background:rgba(0,229,255,.12); color:#b3f5ff; font:inherit; cursor:pointer; }
+  .dt-btn:hover { border-color:var(--accent-primary); background:rgba(0,229,255,.24); color:#fff; }
+  .dt-btn:disabled { opacity:.4; cursor:not-allowed; }
+  .dt-btn.dt-main { border-color:rgba(105,240,174,.55); background:rgba(105,240,174,.16); color:#b9f6ca; }
+  .dt-btn.dt-main:hover { background:rgba(105,240,174,.3); }
+  .dt-btn.dt-danger { margin-right:auto; border-color:rgba(255,100,100,.4); background:rgba(255,100,100,.1); color:#ff8a8a; }
+  .dt-error { margin-right:auto; align-self:center; color:#ffb4ab; font-size:14px; }
+`;
+/** Field names the player sees; anything not listed is shown as it is stored. */
+const DT_LABELS = {
+    Name: 'Название', DisplayName: 'Имя', Title: 'Название', Desc: 'Описание', Description: 'Описание', Summary: 'Что случилось', Notes: 'Заметки',
+    Appearance: 'Внешний вид', Look: 'Внешний вид', Type: 'Тип', Kind: 'Вид', Slot: 'Место', Rarity: 'Редкость', Level: 'Уровень', Tier: 'Ранг', Qty: 'Количество',
+    Cost: 'Стоимость', Price: 'Цена', Effects: 'Эффекты', Effect: 'Эффект', SpecialAbility: 'Особое', Duration: 'Длится', Worn: 'Надето',
+    State: 'Состояние', Severity: 'Сила', Cause: 'Причина', ClearWhen: 'Пройдёт, когда', Status: 'Статус', Subject: 'О чём', Stance: 'Решает', Tension: 'Мешает',
+    WeaponDamage: 'Урон', WeaponMagDamage: 'Маг. урон', ArmorPDefBonus: 'P.DEF', ArmorMDefBonus: 'M.DEF', MaxHPBonus: 'HP', MaxMPBonus: 'MP',
+    StrBonus: 'STR', AgiBonus: 'AGI', ConBonus: 'CON', IntBonus: 'INT', WisBonus: 'WIS', ChaBonus: 'CHA',
+    Reward: 'Награда', Difficulty: 'Сложность', Objective: 'Цель', Issuer: 'Заказчик', DueAt: 'Срок', Deadline: 'Срок', Proof: 'Доказательство', ContractTier: 'Разряд', Progress: 'Ход дела',
+    SettlementKey: 'Поселение', LocationKey: 'Где', Location: 'Где', Region: 'Край', Population: 'Население', Leader: 'Во главе', Members: 'Участники', Participants: 'Участники',
+    Goal: 'Цель', Goals: 'Цели', Danger: 'Опасность', Consequences: 'Последствия', Outcome: 'Итог', ReputationTier: 'Отношение', Reputation: 'Отношение', Role: 'Кто',
+    OccurredAt: 'Произошло', ObservedAt: 'Увидели', LearnedAt: 'Узнали', BelievedOccurredAt: 'Предположительно', StartedAt: 'Началось', EndedAt: 'Закончилось', UpdatedAt: 'Обновлено', LastSeenAt: 'Виделись',
+    Date: 'Дата', Time: 'Время',
+};
+const DT_CHOICES = [
+    { low: 'слабо', moderate: 'заметно', high: 'сильно' },
+    { hostile: 'враждебны', strained: 'натянуто', neutral: 'нейтрально', favorable: 'расположены', respected: 'уважают' },
+    { active: 'активно', ready_to_turn_in: 'можно сдавать', resolved: 'завершено', failed: 'провалено', expired: 'срок вышел', cancelled: 'отменено' },
+    { routine: 'обычный', demanding: 'трудный', hazardous: 'опасный', exceptional: 'исключительный' },
+    { Outerwear: 'верхнее', Head: 'голова', Torso: 'верх', Legs: 'низ', Underwear: 'бельё', Feet: 'обувь', Extra: 'прочее' },
+];
+/** Which list a field chooses from; a value outside its list stays free text. */
+const DT_CHOICE_FIELDS = { Severity: 0, ReputationTier: 1, Status: 2, ContractTier: 3, Slot: 4 };
+/** Bookkeeping of the engine and the model. */
+const DT_HIDDEN = new Set(['$meta', '$key', '$raw', 'template', 'name', 'LastTouchedTurn']);
+const dtLabel = (key) => DT_LABELS[key] ?? key.replace(/_+/g, ' ');
+const dtPlain = (text) => text.toLowerCase().replace(/[\s_-]+/g, '');
+/** `[value, "Label"]`, where the label repeats the field: a list of two names is not one. */
+const dtIsTuple = (key, value) => Array.isArray(value) && value.length === 2 && typeof value[1] === 'string' && dtPlain(value[1]) === dtPlain(key);
+const dtIsWhen = (value) => isRecord(value) && 'Date' in value && Object.keys(value).every(key => key === 'Date' || key === 'Time');
+const dtPrimitive = (value) => value === null || typeof value !== 'object';
+function dtChoice(key, value) {
+    const list = DT_CHOICES[DT_CHOICE_FIELDS[key] ?? -1];
+    return list && typeof value === 'string' && value in list ? list : null;
+}
+/** Stable ids read as names; set by the view for the state on screen. */
+let dtNameOf = (id) => id;
+export function detailNames(nameOf) { dtNameOf = nameOf; }
+function dtIsEmpty(value) {
+    if (value === null || value === undefined || value === '')
+        return true;
+    if (Array.isArray(value))
+        return !value.length;
+    return isRecord(value) && Object.values(value).every(dtIsEmpty);
+}
+function dtShow(key, value) {
+    if (dtIsTuple(key, value))
+        return dtShow(key, value[0]);
+    if (dtIsWhen(value))
+        return document.createTextNode([value.Date, value.Time].filter(part => !dtIsEmpty(part)).join(', '));
+    if (Array.isArray(value)) {
+        const list = ovEl('ul');
+        for (const item of value) {
+            const line = ovEl('li');
+            line.appendChild(isRecord(item) ? dtRows(item) : dtShow(key, item));
+            list.appendChild(line);
+        }
+        return list;
+    }
+    if (typeof value === 'boolean')
+        return document.createTextNode(value ? 'да' : 'нет');
+    return document.createTextNode(dtChoice(key, value)?.[String(value)] ?? dtNameOf(String(value)));
+}
+function dtRows(record) {
+    const rows = ovEl('div', 'dt-rows');
+    for (const [key, value] of Object.entries(record)) {
+        if (DT_HIDDEN.has(key) || dtIsEmpty(value))
+            continue;
+        const row = ovEl('div', 'dt-row');
+        row.appendChild(ovEl('div', 'dt-label', dtLabel(key)));
+        const nested = isRecord(value) && !dtIsWhen(value);
+        const box = ovEl('div', nested ? 'dt-sub' : 'dt-value');
+        box.appendChild(nested ? dtRows(value) : dtShow(key, value));
+        row.appendChild(box);
+        rows.appendChild(row);
+    }
+    return rows;
+}
+/** A text field as tall as its text. */
+function dtText(value) {
+    const input = ovEl('textarea', 'dt-input');
+    input.rows = 1;
+    input.defaultValue = value;
+    const grow = () => {
+        if (!input.scrollHeight)
+            return;
+        input.style.height = 'auto';
+        input.style.height = input.scrollHeight + 2 + 'px';
+    };
+    input.addEventListener('input', grow);
+    if (typeof ResizeObserver === 'function') {
+        let width = 0;
+        new ResizeObserver(() => { if (input.clientWidth !== width) {
+            width = input.clientWidth;
+            grow();
+        } }).observe(input);
+    }
+    return input;
+}
+/** One field: its control, and what the player changed in it. */
+function dtField(key, value, path) {
+    if (dtIsTuple(key, value))
+        return dtField(key, value[0], [...path, '0']);
+    const choice = dtChoice(key, value);
+    if (choice) {
+        const select = ovEl('select', 'dt-input');
+        for (const [option, label] of Object.entries(choice)) {
+            const element = ovEl('option', '', label);
+            element.value = option;
+            element.selected = option === value;
+            select.appendChild(element);
+        }
+        return { element: select, read: () => select.value === value ? [] : [{ path, value: select.value }] };
+    }
+    if (typeof value === 'boolean') {
+        const label = ovEl('label', 'dt-check');
+        const input = ovEl('input');
+        input.type = 'checkbox';
+        input.checked = value;
+        const word = ovEl('span', '', value ? 'да' : 'нет');
+        input.addEventListener('change', () => { word.textContent = input.checked ? 'да' : 'нет'; });
+        label.append(input, word);
+        return { element: label, read: () => input.checked === value ? [] : [{ path, value: input.checked }] };
+    }
+    if (typeof value === 'number') {
+        const input = ovEl('input', 'dt-input dt-number');
+        input.inputMode = 'decimal';
+        input.value = String(value);
+        input.addEventListener('input', () => input.classList.remove('dt-wrong'));
+        return {
+            element: input,
+            read: () => {
+                const text = input.value.trim().replace(',', '.');
+                const next = Number(text);
+                if (!text || !Number.isFinite(next)) {
+                    input.classList.add('dt-wrong');
+                    input.focus();
+                    throw new Error('«' + dtLabel(key) + '»: нужно число');
+                }
+                return next === value ? [] : [{ path, value: next }];
+            },
+        };
+    }
+    if (dtIsWhen(value)) {
+        const box = ovEl('div', 'dt-when');
+        const parts = ['Date', 'Time'].map(part => {
+            const input = part === 'Date' ? dtText(String(value[part] ?? '')) : ovEl('input', 'dt-input');
+            if (part === 'Time')
+                input.value = String(value[part] ?? '');
+            input.setAttribute('aria-label', dtLabel(part));
+            input.placeholder = dtLabel(part).toLowerCase();
+            box.appendChild(input);
+            return { part, input };
+        });
+        return { element: box, read: () => parts.flatMap(({ part, input }) => input.value.trim() === String(value[part] ?? '').trim() ? [] : [{ path: [...path, part], value: input.value.trim() }]) };
+    }
+    if (Array.isArray(value) && value.every(dtPrimitive)) {
+        const numeric = value.length > 0 && value.every(item => typeof item === 'number');
+        const box = ovEl('div', 'dt-list');
+        const inputs = [];
+        const add = ovEl('button', 'dt-add', '+ добавить');
+        add.type = 'button';
+        const addItem = (text) => {
+            const line = ovEl('div', 'dt-item');
+            const input = dtText(text);
+            const remove = ovEl('button', 'dt-mini', '×');
+            remove.type = 'button';
+            remove.title = 'Убрать';
+            remove.addEventListener('click', () => { inputs.splice(inputs.indexOf(input), 1); line.remove(); });
+            inputs.push(input);
+            line.append(input, remove);
+            box.insertBefore(line, add);
+            return input;
+        };
+        box.appendChild(add);
+        for (const item of value)
+            addItem(item === null ? '' : String(item));
+        add.addEventListener('click', () => addItem('').focus());
+        const before = JSON.stringify(value.map(item => item === null ? '' : String(item)));
+        return {
+            element: box,
+            read: () => {
+                const now = inputs.map(input => input.value);
+                if (JSON.stringify(now) === before)
+                    return [];
+                return [{ path, value: now.filter(text => text.trim()).map(text => numeric && Number.isFinite(Number(text)) ? Number(text) : text) }];
+            },
+        };
+    }
+    if (value !== null && typeof value === 'object') {
+        const form = dtForm(value, path);
+        return { ...form, wide: true };
+    }
+    const shown = value === null || value === undefined ? '' : String(value);
+    const input = dtText(shown);
+    return { element: input, read: () => input.value === shown ? [] : [{ path, value: input.value }] };
+}
+function dtForm(record, path) {
+    const form = ovEl('div', 'dt-rows dt-form');
+    const reads = [];
+    for (const [key, value] of Object.entries(record)) {
+        if (DT_HIDDEN.has(key))
+            continue;
+        const field = dtField(key, value, [...path, key]);
+        reads.push(field.read);
+        const row = ovEl('div', 'dt-row');
+        const label = ovEl('div', 'dt-label', Array.isArray(record) ? String(Number(key) + 1) : dtLabel(key));
+        const box = ovEl('div', field.wide ? 'dt-sub' : '');
+        box.style.minWidth = '0';
+        box.appendChild(field.element);
+        row.append(label, box);
+        form.appendChild(row);
+    }
+    return { element: form, read: () => reads.flatMap(read => read()) };
+}
+/** Lay the edits over a record; parts that are gone by now are created again. */
+export function dtApply(record, edits) {
+    const next = structuredClone(record);
+    for (const { path, value } of edits) {
+        let node = next;
+        for (const key of path.slice(0, -1)) {
+            if (node[key] === null || typeof node[key] !== 'object')
+                node[key] = {};
+            node = node[key];
+        }
+        node[path[path.length - 1]] = value;
+    }
+    return next;
+}
+export function hideDetail(modal) {
+    if (!modal)
+        return;
+    modal.style.display = 'none';
+    closeLayer(modal);
+}
+export function showDetail(root, title, value, edit) {
+    const modal = root.getElementById('detail-modal');
+    const heading = root.getElementById('detail-title');
+    const body = root.getElementById('detail-body');
+    if (!modal || !heading || !body)
+        return;
+    heading.textContent = title;
+    const record = isRecord(value) ? value : null;
+    const button = (label, className, onClick, disabled = false) => {
+        const element = ovEl('button', 'dt-btn' + className, label);
+        element.type = 'button';
+        element.disabled = disabled;
+        element.addEventListener('click', onClick);
+        return element;
+    };
+    const view = () => {
+        body.replaceChildren();
+        if (record) {
+            const rows = dtRows(record);
+            body.appendChild(rows.childElementCount ? rows : ovEl('div', 'dt-empty', 'Подробностей нет.'));
+        }
+        else {
+            const text = ovEl('div', 'dt-value');
+            text.appendChild(dtShow('', value ?? ''));
+            body.appendChild(text);
+        }
+        if (!edit || !record)
+            return;
+        const acts = ovEl('div', 'dt-acts');
+        if (edit.onRemove)
+            acts.appendChild(button('Удалить', ' dt-danger', () => { hideDetail(modal); edit.onRemove?.(); }, edit.mutationDisabled));
+        acts.appendChild(button('Изменить', '', form, edit.mutationDisabled));
+        body.appendChild(acts);
+    };
+    const form = () => {
+        if (!record || !edit)
+            return;
+        const fields = dtForm(record, []);
+        const acts = ovEl('div', 'dt-acts');
+        const error = ovEl('span', 'dt-error');
+        const save = () => {
+            let edits;
+            try {
+                edits = fields.read();
+            }
+            catch (failure) {
+                error.textContent = failure instanceof Error ? failure.message : String(failure);
+                return;
+            }
+            if (edits.length)
+                edit.onSave(edits);
+            hideDetail(modal);
+        };
+        acts.append(error, button('Отмена', '', view), button('Сохранить', ' dt-main', save, edit.mutationDisabled));
+        fields.element.addEventListener('keydown', event => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey) && !edit.mutationDisabled) {
+                event.preventDefault();
+                save();
+            }
+        });
+        body.replaceChildren(fields.element, acts);
+        fields.element.querySelector('textarea, input, select')?.focus();
+    };
+    view();
+    // The window itself takes the focus, not its close button.
+    const content = root.getElementById('detail-content');
+    content?.setAttribute('tabindex', '-1');
+    content?.setAttribute('autofocus', '');
+    modal.style.display = 'flex';
+    openLayer(modal, () => hideDetail(modal));
+}
+
 // ---- bundled from dist/src/lumi/statusmenu-tabkit.js ----
 export const TABKIT_CSS = `
   .tk-tab.active { display:flex!important; flex-direction:column; }
-  .tk-fill { flex:1 1 0; min-height:700px; display:grid; gap:8px; color:var(--text-primary); font-size:15px; line-height:1.35; }
+  .tk-fill { flex:1 1 0; min-height:700px; display:grid; gap:8px; color:var(--text-primary); font-size:16px; line-height:1.35; }
   .tk-card { display:flex; flex-direction:column; gap:8px; }
   .tk-grow { flex:1 1 0; min-height:0; }
   .tk-scroll { flex:1 1 0; min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
-  .tk-none { color:#90a4ae; font-size:14px; }
+  .tk-none { color:#90a4ae; font-size:15px; }
   .tk-entry { position:relative; min-width:0; padding:6px 0 5px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
+  .tk-card > .tk-scroll > .tk-entry:first-child, .tk-list > .tk-entry:first-child, .tk-fit-col > .tk-entry:first-child { border-top:0; }
   .tk-entry:hover { background:rgba(0,229,255,.04); }
   .tk-entry.tk-plain { cursor:default; }
   .tk-entry.tk-plain:hover { background:transparent; }
-  .tk-entry-top { display:flex; align-items:baseline; gap:8px; min-width:0; }
-  .tk-entry-name { flex:1; min-width:0; color:#f3fbff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .tk-entry-meta { flex:none; color:var(--text-secondary); font-size:13px; white-space:nowrap; }
-  .tk-desc { color:#cfe8f0; font-size:14px; display:-webkit-box; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
-  .tk-card > .ov-head > span:first-child { flex:none; white-space:nowrap; }
-  .tk-x { flex:none; align-self:center; padding:0 6px; border:1px solid rgba(255,100,100,.5); border-radius:4px; background:#3a1d2b; color:#ff6b6b; font:inherit; font-size:13px; line-height:16px; cursor:pointer; opacity:0; transition:opacity .15s; }
+  .tk-entry-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; min-width:0; }
+  .tk-entry-name { flex:1 1 auto; min-width:0; max-width:100%; color:#f3fbff; font-weight:700; overflow-wrap:anywhere; }
+  .tk-entry-meta { flex:0 1 auto; max-width:100%; color:var(--text-secondary); font-size:14.5px; overflow-wrap:anywhere; }
+  .tk-desc { color:#cfe8f0; font-size:15px; display:-webkit-box; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .tk-x { flex:none; align-self:center; padding:0 6px; border:1px solid rgba(255,100,100,.5); border-radius:4px; background:#3a1d2b; color:#ff6b6b; font:inherit; font-size:14px; line-height:17px; cursor:pointer; opacity:0; transition:opacity .15s; }
   .tk-entry .tk-x { position:absolute; top:7px; right:0; }
   .tk-entry:hover .tk-x, .tk-x:focus-visible { opacity:1; }
   .tk-x:disabled { display:none; }
-  .tk-btn { flex:none; padding:2px 10px; border:1px solid rgba(0,229,255,.4); border-radius:5px; background:rgba(0,229,255,.08); color:#b3ecff; font:inherit; font-size:13px; line-height:1.4; white-space:nowrap; cursor:pointer; }
+  .tk-btn { flex:none; padding:2px 10px; border:1px solid rgba(0,229,255,.4); border-radius:5px; background:rgba(0,229,255,.08); color:#b3ecff; font:inherit; font-size:14.5px; line-height:1.4; white-space:nowrap; cursor:pointer; }
   .tk-btn:hover { border-color:var(--accent-primary); background:rgba(0,229,255,.2); color:#f3fbff; }
   .tk-btn:disabled { opacity:.4; cursor:not-allowed; }
-  .tk-owners { flex:none; display:flex; align-items:center; gap:8px; min-width:0; padding:7px 12px; }
-  .tk-owner-list { flex:1; display:flex; gap:8px; min-width:0; overflow-x:auto; scrollbar-width:none; }
-  .tk-owner { flex:none; padding:2px 13px; border:1px solid rgba(0,229,255,.35); border-radius:14px; background:rgba(0,229,255,.05); color:var(--text-primary); font:inherit; font-size:14.5px; white-space:nowrap; cursor:pointer; }
+  .tk-owners { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; min-width:0; padding:7px 12px; }
+  .tk-owner-list { flex:1 1 auto; display:flex; flex-wrap:wrap; gap:6px 8px; min-width:0; }
+  .tk-owner { max-width:100%; padding:2px 13px; border:1px solid rgba(0,229,255,.35); border-radius:14px; background:rgba(0,229,255,.05); color:var(--text-primary); font:inherit; font-size:15.5px; text-align:left; overflow-wrap:anywhere; cursor:pointer; }
   .tk-owner:hover { border-color:var(--accent-primary); }
   .tk-owner.active { border-color:var(--accent-primary); background:rgba(0,229,255,.22); color:#f3fbff; font-weight:700; cursor:default; }
   .tk-owner.away { color:#9fb8c2; }
-  .tk-tag { flex:none; padding:0 6px; border:1px solid var(--border-color); border-radius:4px; color:var(--text-secondary); font-size:12.5px; white-space:nowrap; }
+  .tk-tag { flex:none; padding:0 6px; border:1px solid var(--border-color); border-radius:4px; color:var(--text-secondary); font-size:14px; white-space:nowrap; }
   .tk-tag.tk-warn { border-color:rgba(255,213,79,.6); color:#ffe082; }
   .tk-mono { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
 `;
@@ -1881,7 +2300,17 @@ export function tkTitle(key, item) {
     return statusText(item.Name ?? item.name ?? item.DisplayName ?? item.Title, '').trim() || key.replace(/_+/g, ' ').trim();
 }
 export function tkDesc(item) {
-    return statusText(item.Desc ?? item.desc ?? item.Description ?? item.description, '').trim();
+    return statusText(item.Desc ?? item.desc ?? item.Description ?? item.description ?? item.Summary ?? item.summary, '').trim();
+}
+/**
+ * When something was, as short as it can be said: whatever repeats the current
+ * date (the year, the month) is left out, today is «сегодня».
+ */
+export function tkWhen(state, date, time) {
+    const split = (text) => text.split(/\s*[,·;]\s*/).filter(Boolean);
+    const now = new Set([...split(ovStr(state.World, 'Date')), ...split(ovStr(state.World, 'Time')).slice(1)]);
+    const rest = split(date).filter(part => !now.has(part));
+    return [date && (rest.join(', ') || 'сегодня'), time].filter(Boolean).join(', ');
 }
 /** Condition-like entries that still matter. */
 export function tkActive(value) {
@@ -1950,37 +2379,39 @@ export function tkFitLines(container, steps) {
  * what acts on them on the right. Belongings live on the Items tab.
  */
 export const ATTRIBUTES_CSS = `
-  .at-grid { grid-template-columns:440px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
-  .at-level { flex:none; flex-direction:row; align-items:center; gap:14px; padding:9px 12px; white-space:nowrap; }
-  .at-level b { color:#f3fbff; font-size:18px; }
-  .at-exp { flex:1; height:9px; overflow:hidden; border-radius:5px; background:rgba(0,0,0,.5); }
+  .at-grid { grid-template-columns:450px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+  .at-level { flex:none; flex-direction:row; align-items:center; flex-wrap:wrap; gap:4px 14px; padding:9px 12px; }
+  .at-level b { color:#f3fbff; font-size:19px; }
+  .at-exp { flex:1 1 60px; height:9px; overflow:hidden; border-radius:5px; background:rgba(0,0,0,.5); }
   .at-exp div { width:0; height:100%; border-radius:5px; background:linear-gradient(90deg,#00b8d4,#00e5ff); transition:width .9s cubic-bezier(.22,.8,.3,1); }
   .at-core.at-free, .at-core.at-free b { color:#ffd700; }
   .at-tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
   .at-tile { min-width:0; padding:5px 10px 6px; border:1px solid rgba(0,229,255,.18); border-radius:6px; background:rgba(0,0,0,.18); }
   .at-tile-top { display:flex; align-items:center; gap:8px; }
-  .at-tile-top span { flex:1; color:var(--text-secondary); font-size:13px; font-weight:700; letter-spacing:.06em; }
+  .at-tile-top span { flex:1; color:var(--text-secondary); font-size:14px; font-weight:700; letter-spacing:.06em; }
   .at-tile-top b { color:#f3fbff; font-size:22px; line-height:1.15; }
-  .at-tile small { color:#9fc4d0; font-size:12.5px; }
+  .at-tile small { color:#9fc4d0; font-size:14px; }
   .at-plus { width:22px; height:22px; padding:0; display:grid; place-items:center; border-color:rgba(255,215,0,.6); background:rgba(255,215,0,.12); color:#ffd700; font-size:17px; line-height:1; }
   .at-plus:hover { border-color:#ffd700; background:rgba(255,215,0,.28); color:#fff; }
   .at-combat { flex:1 1 0; min-height:0; display:flex; flex-direction:column; }
-  .at-row { flex:1 1 0; min-height:40px; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:12px; border-top:1px dashed rgba(255,255,255,.12); }
+  .at-row { flex:1 0 auto; min-height:44px; padding:2px 0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:12px; border-top:1px dashed rgba(255,255,255,.12); }
   .at-row:first-child { border-top:0; }
   .at-row-name b { color:#f3fbff; letter-spacing:.03em; }
   .at-row-name span { color:var(--text-secondary); }
-  .at-why { color:#9fc4d0; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .at-why { color:#9fc4d0; font-size:14px; line-height:1.25; }
   .at-why i { color:#e0f7fa; font-style:normal; }
   .at-total { color:#f3fbff; font-size:22px; font-weight:700; }
   .at-top { flex:0 1 auto; min-height:0; max-height:46%; display:flex; gap:8px; }
   .at-top > .ov-card { flex:1 1 0; }
   .at-top > .at-skills.at-many { flex-grow:2; }
+  .at-top .tk-scroll { flex:0 1 auto; }
   .at-two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 20px; align-content:start; }
   .at-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; }
   .at-columns .tk-entry { padding-bottom:9px; }
-  .at-group { flex:none; display:flex; align-items:baseline; gap:10px; min-width:0; }
-  .at-group b { flex:none; color:#f3fbff; font-size:16px; }
-  @container (max-width:950px) {
+  .at-two > .tk-entry:nth-child(-n+2) { border-top:0; }
+  .at-group { padding-top:4px; color:var(--text-secondary); overflow-wrap:anywhere; }
+  .at-group b { margin-right:10px; color:#f3fbff; font-size:17px; }
+  @container panel (max-width:950px) {
     .at-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
     .at-columns { grid-template-columns:minmax(0,1fr); }
   }
@@ -2061,7 +2492,6 @@ function atCombat(main) {
         const rest = stored === null ? 0 : stored - rules[row.stat];
         if (rest)
             add(rest, 'ещё');
-        why.title = why.textContent ?? '';
         const name = ovEl('div', 'at-row-name');
         name.append(ovEl('b', '', row.label), ovEl('span', '', ' ' + row.word));
         const left = ovEl('div');
@@ -2077,11 +2507,10 @@ function atList(title, className, entries, emptyText, hooks) {
     if (!entries.length)
         return tkCard(className, tkHead(title + ' · 0', emptyText));
     const list = ovEl('div', 'tk-scroll' + (entries.length > 2 && className.includes('at-skills') ? ' at-two' : ''));
-    list.style.flex = '0 1 auto';
     list.dataset.scrollKey = 'at:' + title;
-    list.style.setProperty('--tk-lines', '2');
     for (const entry of entries)
         list.appendChild(tkEntry(entry, hooks));
+    tkFitLines(list, [6, 5, 4, 3, 2, 1]);
     return tkCard(className + (entries.length > 2 ? ' at-many' : ''), tkHead(title + ' · ' + entries.length), list);
 }
 /** Buffs whose keys start with the same word ("Отвар_…") read as one group. */
@@ -2134,9 +2563,7 @@ function atEffects(main, hooks) {
         if (!group.name)
             continue;
         const head = ovEl('div', 'at-group');
-        const shared = ovEl('span', 'ov-muted ov-ellip', group.shared);
-        shared.title = group.shared;
-        head.append(ovEl('b', '', group.name + ' ×' + group.entries.length), shared);
+        head.append(ovEl('b', '', group.name + ' ×' + group.entries.length), group.shared);
         body.append(head, block(group.entries));
     }
     tkFitLines(body, [99, 8, 7, 6, 5, 4, 3, 2]);
@@ -2168,12 +2595,12 @@ export function renderAttributesTab(tab, hooks) {
  * right, money in the owner bar. Clothes have their own tab.
  */
 export const ITEMS_CSS = `
-  .it-grid { grid-template-columns:505px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+  .it-grid { grid-template-columns:minmax(0,1fr) minmax(0,1.45fr); grid-template-rows:auto minmax(0,1fr); }
   .it-grid > .tk-owners { grid-column:1/-1; }
   .it-grid { align-items:start; }
   .it-grid > .tk-card { max-height:100%; }
   .it-grid .tk-scroll { flex:0 1 auto; }
-  .it-money { flex:none; display:flex; align-items:baseline; gap:16px; color:var(--text-secondary); white-space:nowrap; }
+  .it-money { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 16px; color:var(--text-secondary); }
   .it-coin { cursor:pointer; }
   .it-coin:hover { color:#fff; }
   .it-money b { color:#ffd700; font-size:17px; }
@@ -2183,23 +2610,25 @@ export const ITEMS_CSS = `
   .it-zone:last-child { padding-bottom:0; }
   .it-gear { display:flex; flex-direction:column; gap:2px; min-width:0; padding:6px 0 4px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
   .it-gear:hover { background:rgba(0,229,255,.04); }
-  .it-gear-top { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
-  .it-gear-top b:first-child { color:#f3fbff; font-size:15.5px; }
-  .it-bonus { flex:none; color:#69f0ae; font-size:14px; white-space:nowrap; }
+  .it-gear-top { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:0 12px; overflow-wrap:anywhere; }
+  .it-gear-top b:first-child { flex:1 1 auto; min-width:0; max-width:100%; color:#f3fbff; font-size:16.5px; }
+  .it-bonus { color:#69f0ae; font-size:15px; }
   .it-gear-line { display:flex; align-items:center; gap:8px; min-width:0; }
-  .it-tags { flex:1; color:#9fc4d0; font-size:13px; }
-  .it-looks { color:#9fc4d0; font-size:13.5px; }
+  .it-tags { flex:1; min-width:0; color:#9fc4d0; font-size:14.5px; overflow-wrap:anywhere; }
+  .it-looks { color:#9fc4d0; }
   .it-groups { columns:2; column-gap:24px; }
   .it-group { break-inside:avoid; margin-bottom:14px; }
   .it-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:8px; min-width:0; padding:6px 0 4px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
   .it-row:hover { background:rgba(0,229,255,.04); }
   .it-row:hover .tk-x { opacity:1; }
-  .it-row-name { display:flex; align-items:baseline; gap:8px; min-width:0; }
-  .it-row-name b { min-width:0; color:#f3fbff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .it-row-name { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 8px; min-width:0; overflow-wrap:anywhere; }
+  .it-row-name b { min-width:0; color:#f3fbff; }
+  .it-qty { color:var(--text-secondary); font-weight:400; white-space:nowrap; }
+  .it-row-name .tk-tag { white-space:normal; }
   .it-row-acts { display:flex; align-items:center; gap:6px; }
-  .it-row .it-bonus { margin-right:6px; font-size:13.5px; }
-  .it-row-desc { color:#9fc4d0; font-size:13.5px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-  @container (max-width:950px) {
+  .it-row .it-bonus { margin-right:6px; font-size:14.5px; }
+  .it-row-desc { color:#9fc4d0; font-size:15px; line-height:1.3; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; }
+  @container panel (max-width:950px) {
     .it-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
   }
 `;
@@ -2287,7 +2716,7 @@ function itEquipment(items, hooks, owner) {
             top.append(ovEl('b', '', item.name), ovEl('b', 'it-bonus', itBonus(item.record)));
             const line = ovEl('div', 'it-gear-line');
             const level = statusText(item.record.Level, '').trim();
-            line.append(ovEl('span', 'it-tags ov-ellip', [statusText(item.record.Type, ''), statusText(item.record.Rarity, ''), level && 'ур. ' + level].filter(Boolean).join(' · ')), tkButton('Снять', hooks.mutationDisabled, () => hooks.intent({ type: 'equipment.unequip', owner: owner.ref, equipmentKey: item.key })));
+            line.append(ovEl('span', 'it-tags', [statusText(item.record.Type, ''), statusText(item.record.Rarity, ''), level && 'ур. ' + level].filter(Boolean).join(' · ')), tkButton('Снять', hooks.mutationDisabled, () => hooks.intent({ type: 'equipment.unequip', owner: owner.ref, equipmentKey: item.key })));
             row.append(top, line);
             const desc = tkDesc(item.record);
             if (desc)
@@ -2327,10 +2756,9 @@ function itInventory(items, hooks, owner) {
             text.style.minWidth = '0';
             const title = ovEl('div', 'it-row-name');
             const label = ovEl('b', '', item.name);
-            label.title = item.name;
-            title.appendChild(label);
             if ((item.qty ?? 1) !== 1)
-                title.appendChild(ovEl('span', 'tk-entry-meta', '×' + item.qty));
+                label.append(' ', ovEl('span', 'it-qty', '×' + item.qty));
+            title.appendChild(label);
             const foreign = itForeignOwner(item);
             if (foreign)
                 title.appendChild(ovEl('span', 'tk-tag', 'чужое · ' + foreign));
@@ -2361,6 +2789,7 @@ function itInventory(items, hooks, owner) {
     const body = ovEl('div', 'tk-scroll');
     body.dataset.scrollKey = 'it:inventory:' + owner.id;
     body.appendChild(groups);
+    tkFitLines(body, [99, 6, 5, 4, 3, 2, 1]);
     return tkCard('', tkHead('Инвентарь · ' + items.length, 'клик — всё о вещи, правка, выбросить'), body);
 }
 export function renderItemsTab(tab, hooks) {
@@ -2374,6 +2803,122 @@ export function renderItemsTab(tab, hooks) {
     tab.replaceChildren(grid);
 }
 
+// ---- bundled from dist/src/lumi/statusmenu-wardrobe.js ----
+/**
+ * Wardrobe tab: a plain list that stays readable with a lot of clothes. What is
+ * on the body is on the left, the rest on the right, both from head to feet.
+ * Past a dozen stored things the right side turns into names only, in two
+ * columns, with a filter by place.
+ */
+export const WARDROBE_CSS = `
+  .wr-grid { grid-template-columns:minmax(0,1fr) minmax(0,1.15fr); grid-template-rows:auto minmax(0,1fr); align-items:start; }
+  .wr-grid > .tk-owners { grid-column:1/-1; }
+  .wr-grid > .tk-card { max-height:100%; box-sizing:border-box; }
+  .wr-grid .tk-scroll { flex:0 1 auto; }
+  .wr-grid.wr-alone { grid-template-columns:minmax(0,1fr); }
+  .wr-zone { display:grid; grid-template-columns:86px minmax(0,1fr); gap:0 12px; padding:7px 0; border-top:1px dashed rgba(255,255,255,.14); }
+  .wr-zone:first-child { border-top:0; padding-top:2px; }
+  .wr-zone-name { color:var(--text-secondary); font-size:15px; line-height:1.5; }
+  .wr-zone-name b { color:#f3fbff; font-size:14px; }
+  .wr-things { min-width:0; display:flex; flex-direction:column; gap:7px; }
+  .wr-two .wr-things { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px 22px; align-items:start; }
+  .wr-item { min-width:0; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:1px 10px; align-items:start; cursor:pointer; }
+  .wr-item:hover .wr-name { color:#00e5ff; }
+  .wr-text { min-width:0; overflow-wrap:anywhere; line-height:1.32; }
+  .wr-name { color:#f3fbff; font-weight:700; }
+  .wr-names .wr-name { font-weight:400; }
+  .wr-state { color:#ffe082; font-size:15px; }
+  .wr-names .wr-item { position:relative; display:block; }
+  .wr-names .tk-btn { position:absolute; top:0; right:0; background:#053447; opacity:0; }
+  .wr-names .wr-item:hover .tk-btn, .wr-names .tk-btn:focus-visible { opacity:1; }
+  .wr-filter { flex:none; display:flex; flex-wrap:wrap; gap:6px; }
+  .wr-chip { padding:1px 11px; border:1px solid rgba(0,229,255,.3); border-radius:13px; background:transparent; color:var(--text-secondary); font:inherit; font-size:15px; cursor:pointer; }
+  .wr-chip:hover { border-color:var(--accent-primary); color:#f3fbff; }
+  .wr-chip.active { border-color:var(--accent-primary); background:rgba(0,229,255,.2); color:#f3fbff; }
+  @container panel (max-width:950px) {
+    .wr-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
+    .wr-two .wr-things { grid-template-columns:minmax(0,1fr); }
+  }
+`;
+const WR_DENSE = 12;
+/** The place picked in the filter; stays while the panel is open. */
+let wrFilter = '';
+const wrTitle = (text) => text.slice(0, 1).toUpperCase() + text.slice(1);
+function wrZones(items) {
+    const zones = new Map();
+    for (const item of items)
+        zones.set(item.slot, [...zones.get(item.slot) ?? [], item]);
+    return [...zones.entries()];
+}
+function wrList(items, mode, look, owner, hooks) {
+    const list = ovEl('div', 'tk-scroll ' + mode);
+    for (const [slot, here] of wrZones(items)) {
+        const zone = ovEl('div', 'wr-zone');
+        const label = ovEl('div', 'wr-zone-name', wrTitle(slot));
+        if (here.length > 1)
+            label.append(' ', ovEl('b', '', String(here.length)));
+        const things = ovEl('div', 'wr-things');
+        for (const item of here) {
+            const row = ovEl('div', 'wr-item');
+            const text = ovEl('div', 'wr-text');
+            text.appendChild(ovEl('div', 'wr-name', item.name));
+            if (item.state)
+                text.appendChild(ovEl('div', 'wr-state', item.state));
+            if (look && item.look)
+                text.appendChild(ovEl('div', 'tk-desc', item.look));
+            if (!look)
+                row.title = [item.look, item.state].filter(Boolean).join('\n');
+            row.append(text, tkButton(item.worn ? 'Снять' : 'Надеть', hooks.mutationDisabled, () => hooks.intent({ type: 'outfit.wear', owner: owner.ref, itemKey: item.key, worn: !item.worn })));
+            row.addEventListener('click', () => hooks.detail(item.name, asRecord(asRecord(owner.record.Outfit)[item.key]), [...owner.root, 'Outfit', item.key]));
+            things.appendChild(row);
+        }
+        zone.append(label, things);
+        list.appendChild(zone);
+    }
+    if (look)
+        tkFitLines(list, [99, 4, 3, 2, 1]);
+    return list;
+}
+export function renderWardrobeTab(tab, hooks) {
+    const source = statusOwnerById(hooks.state, hooks.ownerId);
+    const owner = { ref: source.ref, record: source.record, root: source.ref.kind === 'player' ? ['Mainchar'] : ['Familiar', source.ref.id] };
+    const garments = statusGarments(owner.record.Outfit);
+    const worn = garments.filter(item => item.worn);
+    const stored = garments.filter(item => !item.worn);
+    const grid = ovEl('div', 'tk-fill wr-grid' + (stored.length ? '' : ' wr-alone'));
+    grid.appendChild(tkOwnerBar(hooks));
+    if (!garments.length) {
+        grid.appendChild(tkCard('', tkHead('Одежда'), ovEl('div', 'tk-none', 'Ещё не записана. Модель опишет её на следующем ходу.')));
+        tab.replaceChildren(grid);
+        return;
+    }
+    const left = worn.length ? wrList(worn, stored.length ? '' : 'wr-two', true, owner, hooks) : ovEl('div', 'tk-none', 'Ничего не надето.');
+    left.dataset.scrollKey = 'wr:worn:' + source.id;
+    grid.appendChild(tkCard('', tkHead('Надето · ' + worn.length, stored.length ? '' : 'снятой одежды нет'), left));
+    if (stored.length) {
+        const dense = stored.length > WR_DENSE;
+        const zones = wrZones(stored);
+        if (!dense || !zones.some(([slot]) => slot === wrFilter))
+            wrFilter = '';
+        const shown = wrFilter ? stored.filter(item => item.slot === wrFilter) : stored;
+        const look = shown.length <= WR_DENSE;
+        const list = wrList(shown, (dense ? 'wr-two' : '') + (look ? '' : ' wr-names'), look, owner, hooks);
+        list.dataset.scrollKey = 'wr:stored:' + source.id + ':' + wrFilter;
+        let filter = null;
+        if (dense) {
+            filter = ovEl('div', 'wr-filter');
+            for (const [slot, count] of [['', stored.length], ...zones.map(([name, here]) => [name, here.length])]) {
+                const chip = ovEl('button', 'wr-chip' + (slot === wrFilter ? ' active' : ''), (slot ? wrTitle(slot) : 'Всё') + ' ' + count);
+                chip.type = 'button';
+                chip.addEventListener('click', () => { wrFilter = slot; renderWardrobeTab(tab, hooks); });
+                filter.appendChild(chip);
+            }
+        }
+        grid.appendChild(tkCard('', tkHead('В гардеробе · ' + stored.length, look ? '' : 'наведи — надеть, клик — описание'), filter, list));
+    }
+    tab.replaceChildren(grid);
+}
+
 // ---- bundled from dist/src/lumi/statusmenu-familiars.js ----
 /**
  * Familiars tab, layout A1: a card for every familiar on top, one familiar on
@@ -2381,65 +2926,88 @@ export function renderItemsTab(tab, hooks) {
  * Items, which follow the familiar picked here.
  */
 export const FAMILIARS_CSS = `
-  .fm-grid { grid-template-columns:278px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
-  .fm-grid.fm-solo { grid-template-rows:minmax(0,1fr); }
-  .fm-pick { grid-column:1/-1; display:flex; gap:8px; min-width:0; overflow-x:auto; scrollbar-width:thin; }
-  .fm-card { flex:1 1 0; min-width:215px; display:flex; align-items:center; gap:11px; padding:7px 12px; border:1px solid var(--border-color); border-radius:8px; background:var(--background-card); color:var(--text-primary); font:inherit; text-align:left; cursor:pointer; }
+  .fm-grid { flex:1 0 auto; grid-template-columns:330px minmax(0,1fr); grid-template-rows:auto minmax(min-content,1fr); }
+  .fm-grid.fm-solo { grid-template-rows:minmax(min-content,1fr); }
+  .fm-pick { grid-column:1/-1; display:grid; grid-template-columns:repeat(auto-fit,minmax(250px,1fr)); gap:8px; min-width:0; }
+  .fm-card { min-width:0; display:flex; align-items:center; gap:11px; padding:7px 12px; border:1px solid var(--border-color); border-radius:8px; background:var(--background-card); color:var(--text-primary); font:inherit; text-align:left; cursor:pointer; }
   .fm-card:hover { border-color:var(--accent-primary); }
   .fm-card.active { border-color:var(--accent-primary); background:rgba(0,229,255,.2); cursor:default; }
   .fm-card.away { opacity:.62; }
   .fm-card.away.active { opacity:1; }
-  .fm-card .ov-face { width:40px; height:40px; }
-  .fm-card-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
-  .fm-card-top { display:flex; align-items:center; gap:8px; min-width:0; }
-  .fm-card-top b { flex:1; color:#f3fbff; font-size:15.5px; }
-  .fm-card-where { color:var(--text-secondary); font-size:13px; line-height:1.2; }
-  .fm-side { min-height:0; }
-  .fm-portrait { flex:1 1 0; min-height:120px; position:relative; overflow:hidden; border:1px solid var(--border-color); border-radius:8px; background:rgba(0,20,40,.45); }
+  .fm-card-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; line-height:1.25; overflow-wrap:anywhere; }
+  .fm-card-top { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; min-width:0; }
+  .fm-card-top b { flex:1 1 auto; min-width:0; max-width:100%; color:#f3fbff; font-size:16.5px; }
+  .fm-card-where { color:var(--text-secondary); font-size:14.5px; }
+  .fm-portrait { flex:1 1 0; min-height:200px; position:relative; overflow:hidden; border:1px solid var(--border-color); border-radius:8px; background:rgba(0,20,40,.45); }
   .fm-portrait img { position:absolute; inset:0; width:100%; height:100%; max-height:none; aspect-ratio:auto; object-fit:cover; object-position:50% 15%; border:0; border-radius:0; cursor:zoom-in; }
-  .fm-portrait-letter { position:absolute; inset:0; display:grid; place-items:center; color:rgba(129,212,250,.35); font-size:84px; font-weight:700; }
+  .fm-portrait .fm-portrait-letter { position:absolute; inset:0; width:auto; height:auto; aspect-ratio:auto; border:0; border-radius:0; background:transparent; display:grid; place-items:center; color:rgba(129,212,250,.35); font-size:84px; font-weight:700; }
   .fm-portrait .img-edit-btn { opacity:0; transition:opacity .15s; }
   .fm-portrait:hover .img-edit-btn, .fm-portrait .img-edit-btn:focus-visible, .fm-portrait.fm-empty .img-edit-btn { opacity:1; }
   .fm-pairs { display:flex; flex-direction:column; }
-  .fm-pair { display:flex; justify-content:space-between; gap:10px; padding:3px 0; border-top:1px dashed rgba(255,255,255,.1); font-size:14px; }
-  .fm-pair span { color:var(--text-secondary); }
+  .fm-pair { display:flex; justify-content:space-between; gap:14px; padding:5px 0; border-top:1px dashed rgba(255,255,255,.1); font-size:15px; line-height:1.3; }
+  .fm-pair:first-child { border-top:0; }
+  .fm-pair span { flex:none; color:var(--text-secondary); }
   .fm-pair b { min-width:0; color:#f3fbff; text-align:right; overflow-wrap:anywhere; }
+  .fm-pair.fm-long b { font-weight:400; }
   .fm-pair.fm-lock b { color:#9aaab2; font-weight:400; font-style:italic; }
-  .fm-head { flex:none; flex-direction:row; align-items:center; gap:16px; padding:8px 12px; }
-  .fm-head > b { flex:none; color:#f3fbff; font-size:19px; }
-  .fm-head > .ov-ellip { flex:1; color:var(--text-secondary); font-size:14.5px; }
-  .fm-flag { flex:none; display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
-  .fm-flag input { width:17px; height:17px; margin:0; accent-color:#00e5ff; cursor:inherit; }
-  .fm-two { flex:none; display:grid; gap:8px; }
-  .fm-body-cols { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:0 26px; align-items:center; }
-  .fm-bars { display:flex; flex-direction:column; gap:13px; }
-  .fm-bars .ov-bar { grid-template-columns:24px minmax(0,1fr) 74px; font-size:14px; }
-  .fm-bars .ov-bar-track { height:9px; border-radius:5px; }
-  .fm-bars .ov-bar-val { font-size:13.5px; }
-  .fm-needs { display:flex; flex-direction:column; gap:4px; }
-  .fm-need { display:grid; grid-template-columns:18px 96px minmax(0,1fr) 30px; align-items:center; gap:7px; font-size:14px; }
-  .fm-need > span:nth-child(2) { color:var(--text-secondary); }
-  .fm-need b, .fm-axis b { color:#f3fbff; text-align:right; }
-  .fm-nums { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); text-align:center; }
-  .fm-nums.fm-five { grid-template-columns:repeat(5,minmax(0,1fr)); padding-top:7px; border-top:1px dashed rgba(255,255,255,.12); }
-  .fm-nums span { display:block; color:var(--text-secondary); font-size:12.5px; font-weight:700; letter-spacing:.03em; }
-  .fm-nums b { color:#f3fbff; font-size:19px; line-height:1.2; }
-  .fm-axes { display:flex; flex-direction:column; gap:5px; }
-  .fm-axis { display:grid; grid-template-columns:112px minmax(0,1fr) 32px; align-items:center; gap:10px; font-size:14.5px; }
+  .fm-main { display:flex; flex-direction:column; gap:8px; min-width:0; }
+  .fm-head { flex:none; display:grid; grid-template-columns:minmax(0,1fr) auto; gap:3px 20px; align-items:start; padding:10px 14px; }
+  .fm-head-text { min-width:0; overflow-wrap:anywhere; line-height:1.35; }
+  .fm-head-text > b { display:block; color:#f3fbff; font-size:22px; line-height:1.2; }
+  .fm-head-text span { color:var(--text-secondary); }
+  .fm-flags { display:flex; gap:16px; padding-top:2px; }
+  .fm-flag { flex:none; display:inline-flex; align-items:center; gap:7px; cursor:pointer; }
+  .fm-flag input { width:18px; height:18px; margin:0; accent-color:#00e5ff; cursor:inherit; }
+  .fm-two { flex:.6 0 auto; display:grid; gap:8px; }
+  .fm-body { flex:1; display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.3fr); gap:8px 26px; }
+  .fm-caps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+  .fm-caps .ov-capsule { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(84px,1fr) auto auto; justify-items:center; row-gap:3px; text-align:center; }
+  .fm-caps .ov-capsule-track { width:36px; height:100%; max-height:250px; align-self:center; border-radius:18px; }
+  .fm-caps .ov-capsule-name { order:1; padding:0; }
+  .fm-caps .ov-capsule-num { order:2; }
+  .fm-caps .ov-capsule-num, .fm-caps .ov-capsule-num small { font-size:16px; }
+  .fm-caps .ov-capsule-num small { margin-top:1px; }
+  .fm-needs { display:flex; flex-direction:column; }
+  .fm-need { flex:1 1 36px; display:flex; align-items:center; gap:12px; border-top:1px dashed rgba(255,255,255,.1); }
+  .fm-need:first-child { border-top:0; }
+  .fm-need .ov-vessel { width:30px; height:30px; }
+  .fm-need .ov-vessel-line { stroke-width:2.8; }
+  .fm-need span { flex:1; min-width:0; color:var(--text-secondary); line-height:1.2; }
+  .fm-need small { display:block; color:#cfe8f0; font-size:14.5px; }
+  .fm-need b { min-width:34px; color:#f3fbff; font-size:18px; text-align:right; }
+  .fm-level { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:4px 14px; }
+  .fm-level b { color:#f3fbff; font-size:17px; }
+  .fm-level .at-exp { flex:1 1 80px; }
+  .fm-nums { flex:1 1 auto; display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:6px; text-align:center; }
+  .fm-nums > div { min-width:0; display:flex; flex-direction:column; justify-content:center; padding:4px 0; border:1px solid rgba(0,229,255,.18); border-radius:6px; background:rgba(0,0,0,.18); }
+  .fm-nums span { display:block; color:var(--text-secondary); font-size:14px; font-weight:700; letter-spacing:.03em; }
+  .fm-nums b { color:#f3fbff; font-size:21px; line-height:1.2; }
+  .fm-axes { flex:1 1 auto; display:flex; flex-direction:column; justify-content:space-evenly; gap:5px; }
+  .fm-axis { display:grid; grid-template-columns:122px minmax(0,1fr) 34px; align-items:center; gap:10px; }
   .fm-axis > span:first-child { color:var(--text-secondary); }
-  .fm-track { position:relative; height:7px; overflow:hidden; border-radius:4px; background:rgba(0,0,0,.5); }
+  .fm-axis b { color:#f3fbff; text-align:right; }
+  .fm-track { position:relative; height:8px; overflow:hidden; border-radius:4px; background:rgba(0,0,0,.5); }
   .fm-track > div { position:absolute; top:0; bottom:0; left:0; width:0; border-radius:4px; transition:width .9s cubic-bezier(.22,.8,.3,1); }
   .fm-track.fm-mid::after { content:''; position:absolute; top:0; bottom:0; left:50%; width:1px; background:rgba(129,212,250,.7); }
   .fm-track.fm-mid > div { left:50%; border-radius:0 4px 4px 0; }
   .fm-track.fm-mid > div.fm-minus { left:auto; right:50%; border-radius:4px 0 0 4px; }
-  .fm-last { padding-top:6px; border-top:1px dashed rgba(255,255,255,.12); font-size:14px; }
-  .fm-last span { color:var(--text-secondary); }
+  .fm-bond { flex:1; display:flex; flex-direction:column; gap:8px; }
+  .fm-said { display:flex; flex-direction:column; gap:6px; padding-top:7px; border-top:1px dashed rgba(255,255,255,.12); line-height:1.35; overflow-wrap:anywhere; }
+  .fm-said span { color:var(--text-secondary); }
+  .fm-wide .fm-bond { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 30px; }
+  .fm-wide .fm-said { justify-content:center; padding-top:0; border-top:0; }
+  .fm-kit-card { flex:2 1 0; min-height:150px; }
+  .fm-kit > .tk-entry:nth-child(-n+3) { border-top:0; }
   .fm-kit { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 22px; align-content:start; }
-  @container (max-width:950px) {
-    .fm-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
+  @container panel (max-width:1100px) {
+    .fm-grid { grid-template-columns:270px minmax(0,1fr); }
+    .fm-kit { grid-template-columns:repeat(2,minmax(0,1fr)); }
+    .fm-two { grid-template-columns:minmax(0,1fr)!important; }
+  }
+  @container panel (max-width:850px) {
+    .fm-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none!important; flex:none; }
     .fm-side { display:grid; grid-template-columns:220px minmax(0,1fr); }
     .fm-portrait { min-height:280px; }
-    .fm-two { grid-template-columns:minmax(0,1fr)!important; }
     .fm-kit { grid-template-columns:minmax(0,1fr); }
   }
 `;
@@ -2459,7 +3027,6 @@ function fmWhere(item) {
 }
 function fmPicker(members, selected, hooks) {
     const row = ovEl('div', 'fm-pick');
-    row.dataset.scrollKey = 'fm:pick';
     for (const item of members) {
         const card = ovEl('button', 'fm-card' + (item === selected ? ' active' : '') + (item.present ? '' : ' away'));
         card.type = 'button';
@@ -2474,11 +3041,10 @@ function fmPicker(members, selected, hooks) {
         }
         const text = ovEl('div', 'fm-card-text');
         const top = ovEl('div', 'fm-card-top');
-        top.appendChild(ovEl('b', 'ov-ellip', item.name));
+        top.appendChild(ovEl('b', '', item.name));
         if (ovGet(item.member, 'Is_in_battle_team') === true)
             top.appendChild(ovEl('span', 'tk-tag tk-warn', 'в бою'));
-        const where = ovEl('div', 'fm-card-where ov-ellip', fmWhere(item));
-        where.title = where.textContent ?? '';
+        const where = ovEl('div', 'fm-card-where', fmWhere(item));
         const track = ovEl('div', 'ov-bar-track');
         const fill = ovEl('div', 'ov-bar-fill bar-red');
         const hp = ovNum(item.member, 'Hp_curr'), hpMax = ovNum(item.member, 'Hp_max');
@@ -2497,14 +3063,14 @@ function fmPortrait(item, hooks) {
     const path = 'Familiar.' + item.id + '.Image';
     const src = hooks.imageFor(path);
     const box = ovEl('div', 'fm-portrait img-wrapper' + (src ? '' : ' fm-empty'));
-    box.appendChild(ovEl('div', 'fm-portrait-letter ff25-avatar-placeholder', item.name.slice(0, 1).toUpperCase()));
+    if (!src)
+        box.appendChild(ovEl('div', 'fm-portrait-letter ff25-avatar-placeholder', item.name.slice(0, 1).toUpperCase()));
     const image = ovEl('img', 'ff25-avatar-image');
     image.dataset.bindImg = path;
     image.alt = '';
     if (src)
         image.src = src;
-    else
-        image.style.display = 'none';
+    image.style.display = src ? 'block' : 'none';
     const edit = ovEl('div', 'img-edit-btn', '✎');
     edit.title = 'Сменить портрет';
     edit.setAttribute('data-save-root', 'Familiar');
@@ -2518,7 +3084,7 @@ function fmPersonal(member) {
     const add = (label, value, locked = false) => {
         if (!value)
             return;
-        const row = ovEl('div', 'fm-pair' + (locked ? ' fm-lock' : ''));
+        const row = ovEl('div', 'fm-pair' + (locked ? ' fm-lock' : value.length > 24 ? ' fm-long' : ''));
         row.append(ovEl('span', '', label), ovEl('b', '', value));
         pairs.appendChild(row);
     };
@@ -2546,54 +3112,65 @@ function fmHeader(item, solo, hooks) {
     const { member } = item;
     const status = ovStr(member, 'Familiar_Status');
     const age = ovStr(member, 'Age');
-    const line = [
-        ovStr(member, 'Race'), ovStr(member, 'Occupation').toLowerCase(), age,
-        'LVL ' + ovShown(ovNum(member, 'Level')), 'EXP ' + ovShown(ovNum(member, 'Exp')) + ' / 1000', 'CORE ' + ovShown(ovNum(member, 'Core-points')),
-        FM_STATUS[status] ?? status, solo ? fmWhere(item) : '',
-    ].filter(Boolean).join(' · ');
-    const card = tkCard('fm-head');
+    const text = ovEl('div', 'fm-head-text');
     if (solo)
-        card.appendChild(ovEl('b', '', item.name));
-    const text = ovEl('span', 'ov-ellip', line);
-    text.title = line;
-    card.append(text, fmFlag('рядом', 'Is_present', item, hooks), fmFlag('в бою', 'Is_in_battle_team', item, hooks));
-    return card;
+        text.appendChild(ovEl('b', '', item.name));
+    text.appendChild(ovEl('div', '', [ovStr(member, 'Race'), ovStr(member, 'Occupation').toLowerCase(), /^\d+$/.test(age) ? fmYears(Number(age)) : age, FM_STATUS[status] ?? status].filter(Boolean).join(' · ')));
+    const where = ovEl('div');
+    where.append(ovEl('span', '', 'Где: '), fmWhere(item));
+    if (solo)
+        text.appendChild(where);
+    const flags = ovEl('div', 'fm-flags');
+    flags.append(fmFlag('рядом', 'Is_present', item, hooks), fmFlag('в бою', 'Is_in_battle_team', item, hooks));
+    return tkCard('fm-head', text, flags);
+}
+function fmYears(age) {
+    const ten = age % 100, one = age % 10;
+    return age + (ten > 10 && ten < 15 ? ' лет' : one === 1 ? ' год' : one > 1 && one < 5 ? ' года' : ' лет');
 }
 function fmBody(item) {
     const { id, member } = item;
-    const bars = ovEl('div', 'fm-bars');
-    bars.append(ovBar('HP', 'bar-red', 'fm:' + id + ':hp', ovNum(member, 'Hp_curr'), ovNum(member, 'Hp_max')), ovBar('MP', 'bar-blue', 'fm:' + id + ':mp', ovNum(member, 'Mp_curr'), ovNum(member, 'Mp_max')), ovBar('ST', 'bar-green', 'fm:' + id + ':st', ovNum(member, 'Sta_curr'), ovNum(member, 'Sta_max')));
+    const caps = ovEl('div', 'fm-caps');
+    caps.append(ovCapsule('HP', 'ov-hp', 'fm:' + id + ':hp', ovNum(member, 'Hp_curr'), ovNum(member, 'Hp_max')), ovCapsule('MP', 'ov-mp', 'fm:' + id + ':mp', ovNum(member, 'Mp_curr'), ovNum(member, 'Mp_max')), ovCapsule('ST', 'ov-st', 'fm:' + id + ':st', ovNum(member, 'Sta_curr'), ovNum(member, 'Sta_max')));
     const needs = ovEl('div', 'fm-needs');
-    const specs = [
-        ['bladder', 'Bladder', 'Пузырь', '#f4d66e,#d9aa31'], ['thirst', 'Thirst', 'Жажда', '#82b1ff,#4272f5'],
-        ['hunger', 'Hunger', 'Голод', '#ffe082,#fab025'], ['arousal', 'Arousal', 'Возбуждение', '#ff80ab,#fc8bd5'],
-    ];
-    for (const [kind, field, label, colors] of specs) {
+    for (const [kind, field, label] of OV_NEEDS) {
         const value = ovNum(member, 'Physiology.' + field);
         const row = ovEl('div', 'fm-need');
-        const track = ovEl('div', 'fm-track');
-        const fill = ovEl('div');
-        fill.style.background = 'linear-gradient(90deg,' + colors + ')';
-        ovFillAttrs(fill, 'fm:' + id + ':bar:' + kind, 'w', ovNeedPct(value));
-        track.appendChild(fill);
-        row.append(ovVessel(kind, 'fm:' + id + ':' + kind, ovNeedPct(value), true), ovEl('span', '', label), track, ovEl('b', '', value === null ? '—' : value.toFixed(1)));
+        const word = ovEl('span', '', label);
+        word.appendChild(ovEl('small', '', ovBand(kind, value)));
+        row.append(ovVessel(kind, 'fm:' + id + ':' + kind, ovNeedPct(value), true), word, ovEl('b', '', value === null ? '—' : value.toFixed(1)));
         needs.appendChild(row);
     }
-    const cols = ovEl('div', 'fm-body-cols');
-    cols.append(bars, needs);
-    return tkCard('', tkHead('Тело'), cols);
+    const body = ovEl('div', 'fm-body');
+    body.append(caps, needs);
+    return tkCard('', tkHead('Тело'), body);
 }
-function fmNumbers(member) {
+const FM_ATTRIBUTES = [['STR', 'Strength'], ['AGI', 'Agility'], ['CON', 'Constitution'], ['INT', 'Intelligence'], ['WIS', 'Wisdom'], ['CHA', 'Charisma']];
+const FM_COMBAT = [['P.ATK', 'Physical_attack'], ['P.DEF', 'Physical_defense'], ['M.ATK', 'Magic_attack'], ['M.DEF', 'Magic_defense'], ['M.AST', 'Magic_assist']];
+function fmNumbers(item) {
+    const { id, member } = item;
     const block = (className, fields) => {
         const box = ovEl('div', 'fm-nums' + className);
-        for (const [label, field] of fields) {
+        for (const [label, value] of fields) {
             const cell = ovEl('div');
-            cell.append(ovEl('span', '', label), ovEl('b', '', ovShown(ovNum(member, field))));
+            cell.append(ovEl('span', '', label), ovEl('b', '', ovShown(value)));
             box.appendChild(cell);
         }
         return box;
     };
-    return tkCard('', tkHead('Характеристики'), block('', [['STR', 'Strength'], ['AGI', 'Agility'], ['CON', 'Constitution'], ['INT', 'Intelligence'], ['WIS', 'Wisdom'], ['CHA', 'Charisma']]), block(' fm-five', [['P.ATK', 'Physical_attack'], ['P.DEF', 'Physical_defense'], ['M.ATK', 'Magic_attack'], ['M.DEF', 'Magic_defense'], ['M.AST', 'Magic_assist']]));
+    const exp = ovNum(member, 'Exp');
+    const core = attributeValue(member, 'Core-points');
+    const level = ovEl('div', 'fm-level');
+    const track = ovEl('div', 'at-exp');
+    const fill = ovEl('div');
+    ovFillAttrs(fill, 'fm:' + id + ':exp', 'w', ovPct(exp, 1000));
+    track.appendChild(fill);
+    level.append(ovEl('b', '', 'LVL ' + ovShown(ovNum(member, 'Level'))), track, ovEl('span', 'ov-muted', 'EXP ' + ovShown(exp) + ' / 1000'));
+    if (core)
+        level.appendChild(ovEl('span', 'at-core at-free', 'CORE ' + ovShown(core)));
+    const attributes = FM_ATTRIBUTES.map(([label, field]) => [label, attributeValue(member, field)]);
+    const known = attributes.some(([, value]) => value !== null);
+    return tkCard('', tkHead('Характеристики'), level, known ? block('', attributes.filter(([label, value]) => value !== null || label !== 'CHA')) : ovEl('div', 'tk-none', 'Атрибуты модель ещё не записала.'), block(' fm-five', FM_COMBAT.map(([label, field]) => [label, ovNum(member, field)])));
 }
 /** The relationship between the player and one actor, whichever side it is stored on. */
 export function fmRelation(state, actorIds) {
@@ -2619,24 +3196,41 @@ export function fmAxis(label, key, value, color, centred = false) {
 export const FM_AXES = [
     ['Доверие', 'Bond', '#69f0ae', true], ['Влечение', 'Sparks', '#ff80ab', false], ['Обида', 'Grudge', '#ffab40', false], ['Страх', 'Fear', '#b39ddb', false],
 ];
-function fmAttitude(item, hooks) {
-    const relation = fmRelation(hooks.state, [item.id, statusText(item.member.ID, item.id)]);
+/** Affection, the axes of the relationship and its words, for any tab. */
+export function familiarBond(state, id, place = 'ov') {
+    const member = asRecord(asRecord(state.Familiar)[id]);
+    const relation = fmRelation(state, [id, statusText(member.ID, id)]);
     const axes = ovEl('div', 'fm-axes');
-    axes.appendChild(fmAxis('Привязанность', 'fm:' + item.id + ':affection', ovNum(item.member, 'Affection'), 'linear-gradient(90deg,#ff5c8d,#ff80ab)'));
+    axes.appendChild(fmAxis('Привязанность', place + ':' + id + ':affection', ovNum(member, 'Affection'), 'linear-gradient(90deg,#ff5c8d,#ff80ab)'));
     if (relation)
         for (const [label, field, color, centred] of FM_AXES)
-            axes.appendChild(fmAxis(label, 'fm:' + item.id + ':' + field, ovNum(relation, field), color, centred));
-    const card = tkCard('', tkHead('Отношение к герою'), axes);
+            axes.appendChild(fmAxis(label, place + ':' + id + ':' + field, ovNum(relation, field) ?? 0, color, centred));
+    const bond = ovEl('div', 'fm-bond');
+    bond.appendChild(axes);
+    const said = fmSaid(relation);
+    if (said)
+        bond.appendChild(said);
+    return bond;
+}
+function fmAttitude(item, hooks, wide) {
+    const bond = familiarBond(hooks.state, item.id, 'fm');
+    return tkCard(wide && bond.childElementCount > 1 ? 'fm-wide' : '', tkHead('Отношение к герою'), bond);
+}
+/** What is between them now, and what changed it last. */
+export function fmSaid(relation) {
     const dynamic = relation ? ovStr(relation, 'Dynamic') : '';
     const shift = relation ? ovStr(relation, 'LastShift') : '';
-    if (dynamic || shift) {
-        const last = ovEl('div', 'fm-last ov-clamp2', dynamic);
-        if (shift)
-            last.appendChild(ovEl('span', '', (dynamic ? ' · ' : '') + shift));
-        last.title = [dynamic, shift].filter(Boolean).join('\n');
-        card.appendChild(last);
+    if (!dynamic && !shift)
+        return null;
+    const said = ovEl('div', 'fm-said');
+    if (dynamic)
+        said.appendChild(ovEl('div', '', dynamic));
+    if (shift) {
+        const last = ovEl('div');
+        last.append(ovEl('span', '', 'Последнее: '), shift);
+        said.appendChild(last);
     }
-    return card;
+    return said;
 }
 function fmMood(item, hooks) {
     const { id, member } = item;
@@ -2647,7 +3241,7 @@ function fmMood(item, hooks) {
         ...tkActive(member.Conditions).map(([key, entry]) => ({ name: statusText(entry.State, key), desc: statusText(entry.Cause, ''), meta: ['тело', tkSeverity(entry)].filter(Boolean).join(' · '), value: entry, path: at('Conditions', key) })),
     ];
     if (!entries.length)
-        return tkCard('', tkHead('Настрой и состояние'), ovEl('div', 'tk-none', 'Ничего особенного.'));
+        return null;
     const list = ovEl('div', 'tk-scroll');
     list.dataset.scrollKey = 'fm:mood:' + id;
     for (const entry of entries)
@@ -2668,14 +3262,17 @@ function fmKit(item, hooks) {
             });
         }
     }
-    if (!entries.length)
-        return tkCard('', tkHead('Навыки, таланты, эффекты · 0', 'пока нет'));
+    if (!entries.length) {
+        const empty = tkCard('', tkHead('Навыки, таланты, эффекты · 0', 'пока нет'));
+        empty.style.flex = 'none';
+        return empty;
+    }
     const list = ovEl('div', 'tk-scroll fm-kit');
     list.dataset.scrollKey = 'fm:kit:' + id;
     for (const entry of entries)
         list.appendChild(tkEntry(entry, hooks));
     tkFitLines(list, [99, 4, 3, 2, 1]);
-    return tkCard('tk-grow', tkHead('Навыки, таланты, эффекты · ' + entries.length), list);
+    return tkCard('fm-kit-card', tkHead('Навыки, таланты, эффекты · ' + entries.length), list);
 }
 export function renderFamiliarsTab(tab, hooks) {
     const members = fmMembers(hooks.state.Familiar);
@@ -2692,13 +3289,17 @@ export function renderFamiliarsTab(tab, hooks) {
         grid.appendChild(fmPicker(members, selected, hooks));
     const side = ovEl('div', 'ov-col fm-side');
     side.append(fmPortrait(selected, hooks), fmPersonal(selected.member));
-    const main = ovEl('div', 'ov-col');
+    const main = ovEl('div', 'fm-main');
     const first = ovEl('div', 'fm-two');
-    first.style.gridTemplateColumns = 'minmax(0,1.3fr) minmax(0,1fr)';
-    first.append(fmBody(selected), fmNumbers(selected.member));
+    first.style.gridTemplateColumns = 'minmax(0,1.12fr) minmax(0,1fr)';
+    first.append(fmBody(selected), fmNumbers(selected));
     const second = ovEl('div', 'fm-two');
-    second.style.gridTemplateColumns = 'minmax(0,1fr) minmax(0,1.2fr)';
-    second.append(fmAttitude(selected, hooks), fmMood(selected, hooks));
+    const mood = fmMood(selected, hooks);
+    if (mood)
+        second.style.gridTemplateColumns = 'minmax(0,1fr) minmax(0,1.2fr)';
+    second.appendChild(fmAttitude(selected, hooks, !mood));
+    if (mood)
+        second.appendChild(mood);
     main.append(fmHeader(selected, solo, hooks), first, second, fmKit(selected, hooks));
     grid.append(side, main);
     tab.replaceChildren(grid);
@@ -2712,33 +3313,55 @@ export function renderFamiliarsTab(tab, hooks) {
  * agendas are spoilers and stay on Variables.
  */
 export const WORLD_CSS = `
-  .wd-grid { flex:none; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:start; color:var(--text-primary); font-size:15px; line-height:1.35; }
-  .wd-person { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:6px 26px; align-items:center; padding:9px 0; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
+  .wd-grid { flex:none; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:start; color:var(--text-primary); font-size:16px; line-height:1.35; }
+  .wd-grid.wd-one { grid-template-columns:minmax(0,1fr); }
+  .wd-people { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 34px; }
+  .wd-people.wd-one { grid-template-columns:minmax(0,1fr); }
+  .wd-person { display:grid; grid-template-columns:44px minmax(0,1fr); gap:0 13px; padding:11px 0; border-top:1px dashed rgba(255,255,255,.14); line-height:1.32; overflow-wrap:anywhere; cursor:pointer; }
+  .wd-person:first-child { border-top:0; padding-top:4px; }
   .wd-person:hover { background:rgba(0,229,255,.04); }
-  .wd-who { display:flex; align-items:center; gap:12px; min-width:0; }
-  .wd-who > div:last-child { flex:1; min-width:0; }
-  .wd-name { display:flex; align-items:center; gap:8px; min-width:0; }
-  .wd-name b { color:#f3fbff; font-size:15.5px; }
-  .wd-where { color:#9fc4d0; font-size:13.5px; }
-  .wd-axes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px 22px; }
-  .wd-axes .fm-axis { grid-template-columns:70px minmax(0,1fr) 30px; font-size:13.5px; }
-  .wd-dynamic { margin-top:4px; font-size:14px; }
-  .wd-dynamic span { color:#9fc4d0; }
-  @container (max-width:900px) { .wd-grid, .wd-person { grid-template-columns:minmax(0,1fr); } }
+  .wd-text { min-width:0; }
+  .wd-name { display:flex; flex-wrap:wrap; align-items:baseline; gap:1px 10px; }
+  .wd-name b { min-width:0; color:#f3fbff; font-size:17px; }
+  .wd-name span:last-child:not(.tk-tag) { margin-left:auto; }
+  .wd-name span:not(.tk-tag) { color:#9fc4d0; font-size:14.5px; }
+  .wd-status { color:#ffe082; }
+  .wd-where { color:#9fc4d0; font-size:15px; }
+  .wd-axes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px 24px; margin-top:6px; }
+  .wd-axes .fm-axis { grid-template-columns:76px minmax(0,1fr) 34px; font-size:15px; }
+  .wd-person .fm-said { gap:2px; margin-top:6px; padding-top:0; border-top:0; font-size:15px; }
+  @container panel (max-width:900px) { .wd-grid, .wd-people { grid-template-columns:minmax(0,1fr); } }
 `;
 const WD_REPUTATION = { hostile: 'враждебны', strained: 'натянуто', neutral: 'нейтрально', favorable: 'расположены', respected: 'уважают' };
+/** When an event happened, from whichever date it has. */
+function wdWhen(item, state) {
+    for (const key of ['OccurredAt', 'BelievedOccurredAt', 'ObservedAt', 'LearnedAt', 'StartedAt']) {
+        if (isRecord(item[key]))
+            return tkWhen(state, ovStr(item[key], 'Date'), ovStr(item[key], 'Time'));
+    }
+    return '';
+}
+function wdEntry(key, id, item, state) {
+    const reputation = statusText(item.ReputationTier, '');
+    const when = wdWhen(item, state);
+    const own = statusText(item.Name ?? item.name ?? item.DisplayName ?? item.Title, '').trim();
+    // Without a name the model leaves only its own key, in English: the date says more.
+    const name = own || (/[а-яё]/i.test(id) || !when ? wdCapital(tkTitle(id, item)) : wdCapital(when));
+    const entry = { name, desc: tkDesc(item), value: item, path: ['World_Calc', key, id] };
+    const meta = [WD_REPUTATION[reputation] ?? reputation, name === wdCapital(when) ? '' : when].filter(Boolean).join(' · ');
+    return meta ? { ...entry, meta } : entry;
+}
+const wdCapital = (text) => text.slice(0, 1).toUpperCase() + text.slice(1);
 export function renderWorldTab(tab, hooks) {
     const world = asRecord(hooks.state.World_Calc);
     const section = (title, key) => {
         const records = tkRecords(world[key]);
         if (!records.length)
             return null;
-        const list = ovEl('div');
-        list.style.setProperty('--tk-lines', '4');
-        for (const [id, item] of records) {
-            const reputation = statusText(item.ReputationTier, '');
-            list.appendChild(tkEntry({ name: tkTitle(id, item), desc: tkDesc(item), meta: WD_REPUTATION[reputation] ?? reputation, value: item, path: ['World_Calc', key, id] }, hooks));
-        }
+        const list = ovEl('div', 'tk-list');
+        list.style.setProperty('--tk-lines', '10');
+        for (const [id, item] of records)
+            list.appendChild(tkEntry(wdEntry(key, id, item, hooks.state), hooks));
         return tkCard('', tkHead(title + ' · ' + records.length), list);
     };
     const left = ovEl('div', 'ov-col');
@@ -2748,13 +3371,11 @@ export function renderWorldTab(tab, hooks) {
         if (card)
             column.appendChild(card);
     }
-    const grid = ovEl('div', 'wd-grid');
     const columns = [left, right].filter(column => column.childElementCount);
+    const grid = ovEl('div', 'wd-grid' + (columns.length < 2 ? ' wd-one' : ''));
     if (!columns.length)
         grid.appendChild(tkCard('', tkHead('Мир'), ovEl('div', 'tk-none', 'Пока пусто. События, места, фракции и руины появятся здесь, когда модель их запишет.')));
     grid.append(...columns);
-    if (columns.length < 2)
-        grid.style.gridTemplateColumns = 'minmax(0,1fr)';
     tab.replaceChildren(grid);
 }
 export function wdPeople(state) {
@@ -2767,78 +3388,87 @@ export function wdPeople(state) {
         .map(([id, raw]) => ({ id, name: statusText(raw.DisplayName ?? raw.Name, id), npc: raw, present: present.has(id) }))
         .sort((a, b) => Number(b.present) - Number(a.present));
 }
+/** A status of a word or two is a mark by the name; a sentence gets its own line. */
+const WD_SHORT = 26;
+function wdPerson(person, hooks) {
+    const { id, npc } = person;
+    const raw = ovStr(npc, 'Status');
+    const status = raw.toLowerCase() === 'active' ? '' : raw;
+    const role = ovStr(npc, 'Role');
+    const place = ovStr(npc, 'Location');
+    const seen = person.present ? '' : tkWhen(hooks.state, ovStr(npc, 'LastSeenAt.Date'), ovStr(npc, 'LastSeenAt.Time'));
+    const row = ovEl('div', 'wd-person');
+    const text = ovEl('div', 'wd-text');
+    const name = ovEl('div', 'wd-name');
+    name.appendChild(ovEl('b', '', person.name));
+    if (person.present)
+        name.appendChild(ovEl('span', 'tk-tag', 'рядом'));
+    if (status && status.length <= WD_SHORT)
+        name.appendChild(ovEl('span', 'tk-tag tk-warn', status));
+    if (seen) {
+        const when = ovEl('span', '', seen);
+        when.title = 'Виделись';
+        name.appendChild(when);
+    }
+    text.appendChild(name);
+    if (role)
+        text.appendChild(ovEl('div', '', role));
+    if (status.length > WD_SHORT)
+        text.appendChild(ovEl('div', 'wd-status', status));
+    if (place)
+        text.appendChild(ovEl('div', 'wd-where', place));
+    const relation = fmRelation(hooks.state, [id]);
+    if (relation) {
+        const axes = ovEl('div', 'wd-axes');
+        for (const [label, field, color, centred] of FM_AXES)
+            axes.appendChild(fmAxis(label, 'wd:' + id + ':' + field, ovNum(relation, field) ?? 0, color, centred));
+        text.appendChild(axes);
+        const said = fmSaid(relation);
+        if (said)
+            text.appendChild(said);
+    }
+    row.append(ovEl('div', 'ov-face', person.name.slice(0, 1).toUpperCase()), text);
+    row.addEventListener('click', () => {
+        const shown = {};
+        const last = [ovStr(npc, 'LastSeenAt.Date'), ovStr(npc, 'LastSeenAt.Time')].filter(Boolean).join(', ');
+        for (const [label, value] of [['Кто', role], ['Сейчас', status], ['Где', place], ['Виделись', person.present ? '' : last], ['Отношение', relation ? ovStr(relation, 'Dynamic') : ''], ['Последнее', relation ? ovStr(relation, 'LastShift') : '']])
+            if (value)
+                shown[label] = value;
+        hooks.detail(person.name, shown);
+    });
+    const lines = (length) => Math.ceil(length / 62);
+    const weight = 2 + lines(role.length) + lines(status.length) + lines(place.length) + (relation ? 2 + lines(ovStr(relation, 'Dynamic').length) + lines(ovStr(relation, 'LastShift').length) : 0);
+    return { row, weight };
+}
 export function renderPeopleTab(tab, hooks) {
     const people = wdPeople(hooks.state);
-    const list = ovEl('div');
+    const box = ovEl('div', 'wd-people' + (people.length < 2 ? ' wd-one' : ''));
+    // Two columns of about the same height, nearest people first.
+    const columns = (people.length < 2 ? [0] : [0, 0]).map(() => ({ element: ovEl('div'), weight: 0 }));
     for (const person of people) {
-        const { id, npc } = person;
-        const row = ovEl('div', 'wd-person');
-        const who = ovEl('div', 'wd-who');
-        const text = ovEl('div');
-        const name = ovEl('div', 'wd-name');
-        name.appendChild(ovEl('b', 'ov-ellip', person.name));
-        if (person.present)
-            name.appendChild(ovEl('span', 'tk-tag', 'рядом'));
-        const status = ovStr(npc, 'Status');
-        if (status && status.toLowerCase() !== 'active')
-            name.appendChild(ovEl('span', 'tk-tag tk-warn', status));
-        const role = ovStr(npc, 'Role');
-        const roleLine = ovEl('div', 'ov-clamp2', role);
-        roleLine.title = role;
-        const seen = person.present ? '' : [ovStr(npc, 'LastSeenAt.Date'), ovStr(npc, 'LastSeenAt.Time')].filter(Boolean).join(', ');
-        const where = [ovStr(npc, 'Location'), seen && 'виделись ' + seen].filter(Boolean).join(' · ');
-        const whereLine = ovEl('div', 'wd-where ov-clamp2', where);
-        whereLine.title = where;
-        text.append(name, roleLine, whereLine);
-        who.append(ovEl('div', 'ov-face', person.name.slice(0, 1).toUpperCase()), text);
-        const relation = fmRelation(hooks.state, [id]);
-        const side = ovEl('div');
-        side.style.minWidth = '0';
-        const dynamic = relation ? ovStr(relation, 'Dynamic') : '';
-        const shift = relation ? ovStr(relation, 'LastShift') : '';
-        if (relation) {
-            const axes = ovEl('div', 'wd-axes');
-            for (const [label, field, color, centred] of FM_AXES)
-                axes.appendChild(fmAxis(label, 'wd:' + id + ':' + field, ovNum(relation, field), color, centred));
-            side.appendChild(axes);
-            if (dynamic || shift) {
-                const line = ovEl('div', 'wd-dynamic ov-clamp2', dynamic);
-                if (shift)
-                    line.appendChild(ovEl('span', '', (dynamic ? ' · ' : '') + shift));
-                line.title = [dynamic, shift].filter(Boolean).join('\n');
-                side.appendChild(line);
-            }
-        }
-        else
-            side.appendChild(ovEl('div', 'tk-none', 'отношения ещё не сложились'));
-        row.append(who, side);
-        row.addEventListener('click', () => {
-            const shown = {};
-            for (const [label, value] of [['Кто', role], ['Где', ovStr(npc, 'Location')], ['Виделись', seen], ['Отношение', dynamic], ['Последнее', shift]])
-                if (value)
-                    shown[label] = value;
-            hooks.detail(person.name, shown);
-        });
-        list.appendChild(row);
+        const { row, weight } = wdPerson(person, hooks);
+        const column = columns.reduce((a, b) => b.weight < a.weight ? b : a);
+        column.element.appendChild(row);
+        column.weight += weight;
     }
-    if (!people.length)
-        list.appendChild(ovEl('div', 'tk-none', 'Пока никого. Здесь появятся все, с кем сведёт история.'));
-    const card = tkCard('', tkHead('Люди · ' + people.length, asRecord(hooks.state.Familiar) && Object.keys(asRecord(hooks.state.Familiar)).length ? 'фамильяры — на своей вкладке' : ''), list);
-    const box = ovEl('div', 'wd-grid');
-    box.style.gridTemplateColumns = 'minmax(0,1fr)';
-    box.appendChild(card);
-    tab.replaceChildren(box);
+    if (people.length)
+        box.append(...columns.map(column => column.element));
+    else
+        box.appendChild(ovEl('div', 'tk-none', 'Пока никого. Здесь появятся все, с кем сведёт история.'));
+    const grid = ovEl('div', 'wd-grid wd-one');
+    grid.appendChild(tkCard('', tkHead('Люди · ' + people.length, Object.keys(asRecord(hooks.state.Familiar)).length ? 'фамильяры — на своей вкладке' : ''), box));
+    tab.replaceChildren(grid);
     ovAnimateFills(tab);
 }
 
 // ---- bundled from dist/src/lumi/statusmenu-legacy-view.js ----
-/** Tab bar, left to right. Overview and Wardrobe keep the containers of the original template. */
+/** Tab bar, left to right. Overview keeps the container of the original template. */
 const TABS = [
     { tab: 'overview', title: 'Overview', id: 'tab-tab-1' },
     { tab: 'attributes', title: 'Attributes', id: 'tab-attributes' },
     { tab: 'familiars', title: 'Familiars', id: 'tab-familiars' },
     { tab: 'items', title: 'Items', id: 'tab-items' },
-    { tab: 'wardrobe', title: 'Wardrobe', id: 'tab-outfits' },
+    { tab: 'wardrobe', title: 'Wardrobe', id: 'tab-wardrobe' },
     { tab: 'world', title: 'World', id: 'tab-world' },
     { tab: 'people', title: 'People', id: 'tab-people' },
     { tab: 'variables', title: 'Variables', id: 'tab-variables' },
@@ -2970,17 +3600,11 @@ function compressLocalImage(file) {
 }
 // Runtime layout corrections; the frozen legacy export remains unchanged.
 const STATUS_LAYOUT_CSS = `
-  :host { container-type:inline-size; }
+  :host { container:panel / inline-size; }
   .tab-nav { flex:0 0 auto; }
   .tab-btn { padding:10px 17px; white-space:nowrap; }
   .tab-content { flex:1 1 auto; height:auto; min-height:0; scrollbar-gutter:stable; }
 `;
-function hideDetailModal(modal) {
-    if (!modal)
-        return;
-    modal.style.display = 'none';
-    closeLayer(modal);
-}
 function shadowCss() {
     return LEGACY_STATUS_CSS
         .replace(/:root\s*\{/g, ':host {')
@@ -2997,15 +3621,17 @@ function shadowCss() {
         + 'dialog.ffsm-layer>#detail-modal,dialog.ffsm-layer>.img-popup-overlay{position:absolute!important;inset:0!important;}'
         + '.ve-snapshot-layout{display:flex;flex-direction:column;gap:8px;height:100%;min-height:0;}'
         + '.ve-snapshot-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 0 auto;padding:2px 0 0;}'
-        + '.ve-snapshot-note{flex:1;min-width:0;color:var(--text-secondary);font-size:.76em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'
+        + '.ve-snapshot-note{flex:1 1 320px;min-width:0;color:var(--text-secondary);font-size:.88em;overflow-wrap:anywhere;}'
         + '.ve-snapshot-layout>.ve-shell{flex:1 1 auto;height:auto;min-height:0;}'
         + STATUS_LAYOUT_CSS
         + OVERVIEW_CSS
         + TABKIT_CSS
+        + DETAIL_CSS
         + ATTRIBUTES_CSS
         + ITEMS_CSS
         + FAMILIARS_CSS
         + WORLD_CSS
+        + WARDROBE_CSS
         + VARIABLES_EDITOR_CSS;
 }
 function bindValues(root, data) {
@@ -3072,139 +3698,6 @@ function showImage(root, src) {
     const dismiss = presentOverlay(root, overlay);
     overlay.addEventListener('click', dismiss);
 }
-function formatDetail(container, value, depth = 0) {
-    const raw = legacyTupleValue(value);
-    if (!isRecord(raw) && !Array.isArray(raw)) {
-        container.appendChild(document.createTextNode(raw === null || raw === undefined ? 'null' : String(raw)));
-        return;
-    }
-    const entries = Array.isArray(raw) ? raw.map((child, index) => [String(index), child]) : Object.entries(raw);
-    for (const [key, child] of entries) {
-        if (['$meta', '$key', 'template'].includes(key))
-            continue;
-        const row = document.createElement('div');
-        row.className = 'detail-row';
-        row.style.paddingLeft = Math.min(depth * 8, 24) + 'px';
-        const keyElement = document.createElement('span');
-        keyElement.className = 'detail-key';
-        keyElement.textContent = (DETAIL_LABELS[key] ?? key) + ':';
-        const valueElement = document.createElement('span');
-        valueElement.className = 'detail-val';
-        if (isRecord(legacyTupleValue(child)) || Array.isArray(legacyTupleValue(child))) {
-            formatDetail(valueElement, child, depth + 1);
-        }
-        else {
-            valueElement.textContent = statusText(child, 'null');
-        }
-        row.append(keyElement, valueElement);
-        container.appendChild(row);
-    }
-}
-/** Field names the player sees most; everything else is shown as it is stored. */
-const DETAIL_LABELS = {
-    Name: 'Название', Desc: 'Описание', Appearance: 'Внешний вид', Look: 'Внешний вид', Type: 'Тип', Slot: 'Место', Rarity: 'Редкость',
-    Level: 'Уровень', Qty: 'Количество', Cost: 'Стоимость', State: 'Состояние', Severity: 'Сила', Cause: 'Причина', ClearWhen: 'Пройдёт, когда',
-    Status: 'Статус', Subject: 'О чём', Stance: 'Решает', Tension: 'Мешает', WeaponDamage: 'Урон', WeaponMagDamage: 'Маг. урон',
-    ArmorPDefBonus: 'P.DEF', ArmorMDefBonus: 'M.DEF', MaxHPBonus: 'HP', MaxMPBonus: 'MP', ReputationTier: 'Отношение', Reward: 'Награда', Difficulty: 'Сложность',
-};
-const LEGACY_DETAIL_HIDDEN_FIELDS = new Set(['$meta', '$key', 'template', 'name']);
-function legacyEditValue(raw) {
-    if (raw === 'true')
-        return true;
-    if (raw === 'false')
-        return false;
-    if (raw !== '' && raw.trim() !== '' && !Number.isNaN(Number(raw)))
-        return Number(raw);
-    try {
-        const parsed = JSON.parse(raw);
-        if (parsed !== null && typeof parsed === 'object')
-            return parsed;
-        if (parsed === null)
-            return null;
-    }
-    catch { }
-    return raw;
-}
-function showDetail(root, title, value, edit) {
-    const modal = root.getElementById('detail-modal');
-    const titleElement = root.getElementById('detail-title');
-    const body = root.getElementById('detail-body');
-    if (!modal || !titleElement || !body)
-        return;
-    titleElement.textContent = title;
-    const editableRecord = isRecord(legacyTupleValue(value)) ? legacyTupleValue(value) : null;
-    const renderReadOnly = () => {
-        body.replaceChildren();
-        formatDetail(body, value);
-        if (!edit || !editableRecord)
-            return;
-        const actions = document.createElement('div');
-        actions.style.cssText = 'margin-top:15px;display:flex;justify-content:flex-end;gap:8px;';
-        if (edit.onRemove) {
-            const remove = document.createElement('button');
-            remove.textContent = 'Удалить';
-            remove.disabled = edit.mutationDisabled;
-            remove.style.cssText = 'margin-right:auto;background:rgba(255,100,100,.15);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
-            remove.addEventListener('click', () => { hideDetailModal(modal); edit.onRemove?.(); });
-            actions.appendChild(remove);
-        }
-        const button = document.createElement('button');
-        button.textContent = '✏ Правка';
-        button.disabled = edit.mutationDisabled;
-        button.style.cssText = 'background:rgba(0,229,255,.15);border:1px solid rgba(0,229,255,.4);color:#00e5ff;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
-        button.addEventListener('click', () => {
-            body.replaceChildren();
-            const form = document.createElement('div');
-            form.style.cssText = 'padding-left:10px;border-left:2px solid var(--accent-primary);';
-            for (const [key, child] of Object.entries(editableRecord)) {
-                if (LEGACY_DETAIL_HIDDEN_FIELDS.has(key))
-                    continue;
-                const row = document.createElement('div');
-                row.style.cssText = 'padding:4px 0;border-bottom:1px dotted rgba(255,255,255,.1);display:flex;align-items:flex-start;gap:8px;';
-                const label = document.createElement('span');
-                label.textContent = (DETAIL_LABELS[key] ?? key) + ':';
-                label.style.cssText = 'color:var(--accent-primary);font-weight:bold;min-width:80px;padding-top:6px;flex-shrink:0;';
-                const input = document.createElement('textarea');
-                input.dataset.field = key;
-                input.style.cssText = 'flex:1;background:rgba(255,255,255,.08);border:1px solid var(--border-color);color:var(--text-primary);padding:4px 8px;border-radius:4px;font-size:.9em;font-family:inherit;resize:vertical;box-sizing:border-box;';
-                const shown = child !== null && typeof child === 'object' ? JSON.stringify(child, null, 2) : child === null || child === undefined ? '' : String(child);
-                input.defaultValue = shown;
-                const lineCount = shown.split('\n').length;
-                input.rows = Math.min(12, Math.max(2, lineCount, Math.ceil(shown.length / 40)));
-                row.append(label, input);
-                form.appendChild(row);
-            }
-            body.appendChild(form);
-            const editActions = document.createElement('div');
-            editActions.style.cssText = 'margin-top:15px;display:flex;justify-content:flex-end;gap:8px;';
-            const cancel = document.createElement('button');
-            cancel.textContent = 'Отмена';
-            cancel.style.cssText = 'background:rgba(255,100,100,.15);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
-            cancel.addEventListener('click', renderReadOnly);
-            const save = document.createElement('button');
-            save.textContent = '💾 Сохранить';
-            save.disabled = edit.mutationDisabled;
-            save.style.cssText = 'background:rgba(0,200,100,.2);border:1px solid rgba(0,200,100,.5);color:#00c864;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
-            save.addEventListener('click', () => {
-                const fields = {};
-                form.querySelectorAll('textarea[data-field]').forEach(input => {
-                    const field = input.dataset.field;
-                    if (field && input.value !== input.defaultValue)
-                        fields[field] = legacyEditValue(input.value);
-                });
-                edit.onSave(fields);
-                hideDetailModal(modal);
-            });
-            editActions.append(cancel, save);
-            body.appendChild(editActions);
-        });
-        actions.appendChild(button);
-        body.appendChild(actions);
-    };
-    renderReadOnly();
-    modal.style.display = 'flex';
-    openLayer(modal, () => hideDetailModal(modal));
-}
 function showEquipTarget(root, state, sourceOwner, itemKey, onIntent) {
     const owners = statusOwners(state);
     if (owners.length === 1) {
@@ -3259,7 +3752,7 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled, onLoca
     const local = readLocalImage(path);
     const urlInput = document.createElement('input');
     urlInput.type = 'text';
-    urlInput.placeholder = local ? '(Local image currently set) Enter URL to replace...' : 'https://...';
+    urlInput.placeholder = local ? 'Сейчас стоит файл с компьютера. Ссылка его заменит' : 'https://…';
     const current = imageStateValue(state, target);
     if (!local && /^https?:\/\//i.test(current))
         urlInput.value = current;
@@ -3382,90 +3875,6 @@ function wireImages(root, state, onIntent, mutationDisabled, onUnsupported, onLo
         });
     });
 }
-function renderWardrobe(shadow, options) {
-    const tabs = shadow.getElementById('outfit-owner-tabs');
-    const status = shadow.getElementById('outfit-status');
-    const wornList = shadow.getElementById('outfit-worn-list');
-    const wardrobeList = shadow.getElementById('outfit-wardrobe-list');
-    const wornCount = shadow.getElementById('outfit-worn-count');
-    const wardrobeCount = shadow.getElementById('outfit-wardrobe-count');
-    if (!tabs || !status || !wornList || !wardrobeList)
-        return;
-    const owners = statusOwners(options.state);
-    let selected = owners.some(owner => owner.id === options.selectedOwnerId) ? options.selectedOwnerId : owners[0]?.id || 'player';
-    const draw = () => {
-        tabs.replaceChildren();
-        for (const owner of owners) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'outfit-owner-btn' + (owner.id === selected ? ' active' : '');
-            button.textContent = owner.label;
-            button.addEventListener('click', () => {
-                selected = owner.id;
-                options.onOwner(selected);
-                draw();
-            });
-            tabs.appendChild(button);
-        }
-        const owner = statusOwnerById(options.state, selected);
-        const garments = statusGarments(owner.record.Outfit);
-        const worn = garments.filter(item => item.worn);
-        const stored = garments.filter(item => !item.worn);
-        status.textContent = garments.length ? 'Наряд записан' : 'Будет создан моделью при следующем RP-ходе';
-        if (wornCount)
-            wornCount.textContent = String(worn.length);
-        if (wardrobeCount)
-            wardrobeCount.textContent = String(stored.length);
-        const fill = (container, items, emptyText) => {
-            container.replaceChildren();
-            if (!items.length) {
-                const empty = document.createElement('div');
-                empty.className = 'outfit-empty';
-                empty.textContent = emptyText;
-                container.appendChild(empty);
-                return;
-            }
-            for (const item of items) {
-                const card = document.createElement('div');
-                card.className = 'outfit-item';
-                const main = document.createElement('div');
-                main.className = 'outfit-item-main';
-                const name = document.createElement('div');
-                name.className = 'outfit-item-name';
-                name.textContent = item.name;
-                const badges = document.createElement('div');
-                badges.className = 'outfit-badges';
-                const badge = document.createElement('span');
-                badge.className = 'outfit-badge';
-                badge.textContent = item.slot;
-                badges.appendChild(badge);
-                main.append(name, badges);
-                const action = document.createElement('button');
-                action.type = 'button';
-                action.className = 'outfit-action';
-                action.textContent = item.worn ? 'Снять' : 'Надеть';
-                action.disabled = options.mutationDisabled;
-                action.addEventListener('click', event => {
-                    event.stopPropagation();
-                    options.onIntent({ type: 'outfit.wear', owner: owner.ref, itemKey: item.key, worn: !item.worn });
-                });
-                card.append(main, action);
-                for (const [textValue, className] of [[item.look, 'outfit-item-detail'], [item.state, 'outfit-item-detail outfit-item-state']]) {
-                    if (!textValue)
-                        continue;
-                    const detail = document.createElement('div');
-                    detail.className = className;
-                    detail.textContent = textValue;
-                    card.appendChild(detail);
-                }
-                container.appendChild(card);
-            }
-        };
-        fill(wornList, worn, garments.length ? 'Ничего не надето' : 'Одежда ещё не записана');
-        fill(wardrobeList, stored, 'Снятой одежды нет');
-    };
-    draw();
-}
 function installVariablesTab(shadow, options) {
     const tab = shadow.getElementById('tab-variables');
     if (!tab)
@@ -3583,6 +3992,7 @@ export function renderLegacyStatusMenu(options) {
     style.textContent = shadowCss();
     const body = document.createElement('div');
     body.className = 'status-body';
+    body.lang = 'ru';
     body.innerHTML = LEGACY_STATUS_BODY_HTML;
     // Shared icon shapes stay outside the tabs: inside a hidden tab their gradients would not paint.
     body.appendChild(ovDefs());
@@ -3596,6 +4006,9 @@ export function renderLegacyStatusMenu(options) {
         if (!options.mutationDisabled && window.confirm('Удалить «' + title + '»?'))
             options.onIntent({ type: 'variable.delete', path });
     };
+    const npcs = asRecord(asRecord(options.state.Narrative).NPCs);
+    detailNames(id => id === 'player' ? statusText(options.state.Mainchar.Name, id)
+        : /^npc_\d+$/.test(id) ? statusText(asRecord(npcs[id]).DisplayName ?? asRecord(asRecord(options.state.Familiar)[id]).DisplayName, id) : id);
     const hooks = {
         state: options.state,
         mutationDisabled: options.mutationDisabled,
@@ -3608,12 +4021,10 @@ export function renderLegacyStatusMenu(options) {
         intent: intent => options.onIntent(intent),
         detail: (title, value, path) => showDetail(shadow, title, value, path && {
             mutationDisabled: options.mutationDisabled,
-            onSave: fields => {
-                if (!Object.keys(fields).length)
-                    return;
+            onSave: edits => {
                 // A turn may have finished while the form was open: only the edited fields go on top of what is there now.
                 const now = path.reduce((node, key) => isRecord(node) ? node[key] : undefined, options.currentState?.() ?? options.state);
-                options.onIntent({ type: 'variable.set', path, value: { ...(isRecord(now) ? now : isRecord(value) ? value : {}), ...fields } });
+                options.onIntent({ type: 'variable.set', path, value: dtApply(isRecord(now) ? now : isRecord(value) ? value : {}, edits) });
             },
             onRemove: () => confirmRemove(title, path),
         }),
@@ -3626,7 +4037,7 @@ export function renderLegacyStatusMenu(options) {
     const renderOwnerTabs = () => {
         renderFamiliarsTab(tabElement('familiars'), hooks);
         renderItemsTab(tabElement('items'), hooks);
-        renderWardrobe(shadow, { ...options, selectedOwnerId: hooks.ownerId, onOwner: hooks.selectOwner });
+        renderWardrobeTab(tabElement('wardrobe'), hooks);
         wireImages(shadow, options.state, options.onIntent, options.mutationDisabled, options.onUnsupported, () => { paintOverview(); renderOwnerTabs(); });
     };
     const paintOverview = () => renderOverview(tabElement('overview'), options.state, {
@@ -3635,6 +4046,7 @@ export function renderLegacyStatusMenu(options) {
         showImage: src => showImage(shadow, src),
         imageFor,
         deleteQuest: (key, title) => confirmRemove(title, ['Mainchar', 'Quests', key]),
+        bond: id => familiarBond(options.state, id),
         openFamiliar: id => { hooks.selectOwner('familiar:' + id); openTab('familiars'); },
     });
     paintOverview();
@@ -3650,9 +4062,9 @@ export function renderLegacyStatusMenu(options) {
     selectTab(shadow, options.activeTab);
     const close = shadow.getElementById('detail-close-btn');
     const modal = shadow.getElementById('detail-modal');
-    close?.addEventListener('click', () => hideDetailModal(modal));
+    close?.addEventListener('click', () => hideDetail(modal));
     modal?.addEventListener('click', event => { if (event.target === modal)
-        hideDetailModal(modal); });
+        hideDetail(modal); });
     return host;
 }
 

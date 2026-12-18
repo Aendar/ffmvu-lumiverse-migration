@@ -1,11 +1,15 @@
-<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#111;font-family:'Segoe UI',sans-serif}#wrap{width:1232px;height:680px;margin:6px}</style></head>
+<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;background:#111;font-family:'Segoe UI',sans-serif}#wrap{margin:6px}</style></head>
 <body><div id="wrap"></div>
 <script type="module">
 import { renderLegacyStatusMenu } from '/repo/dist/src/lumi/statusmenu-legacy-view.js';
 const q = new URLSearchParams(location.search);
+const wrap = document.getElementById('wrap');
+wrap.style.width = (q.get('w') || 1232) + 'px';
+wrap.style.height = (q.get('h') || 690) + 'px';
 const state = await fetch('/h/' + (q.get('s') || 'state_real') + '.json').then(r => r.json());
 const noop = () => {};
-const host = renderLegacyStatusMenu({ state, chatId: 'h', activeTab: q.get('tab') || 'overview', selectedOwnerId: q.get('owner') || 'player', mutationDisabled: false, onTab: noop, onOwner: id => console.log('OWNER', id), variablesSearch: '', onVariablesSearch: noop, snapshotExportDisabled: true, snapshotExportBusy: false, snapshotExportNotice: '', onSnapshotExport: noop, snapshotRestoreDisabled: true, snapshotRestoreBusy: false, onSnapshotRestoreText: noop, onIntent: i => console.log('INTENT', JSON.stringify(i)), onUnsupported: m => console.log('UNSUP', m) });
-document.getElementById('wrap').appendChild(host);
+window.__intents = [];
+const draw = owner => renderLegacyStatusMenu({ state, chatId: 'h', activeTab: q.get('tab') || 'overview', selectedOwnerId: owner, mutationDisabled: false, onTab: noop, onOwner: id => console.log('OWNER', id), variablesSearch: '', onVariablesSearch: noop, snapshotExportDisabled: true, snapshotExportBusy: false, snapshotExportNotice: '', onSnapshotExport: noop, snapshotRestoreDisabled: true, snapshotRestoreBusy: false, onSnapshotRestoreText: noop, onIntent: i => { window.__intents.push(i); console.log('INTENT', JSON.stringify(i)); }, onUnsupported: m => console.log('UNSUP', m) });
+wrap.appendChild(draw(q.get('owner') || 'player'));
 window.__done = true;
 </script></body></html>

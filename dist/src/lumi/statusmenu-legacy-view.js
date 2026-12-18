@@ -1,21 +1,23 @@
 import { asRecord, isRecord } from '../shared/domain/value-utils.js';
-import { statusGarments, statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
+import { statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
 import { LEGACY_STATUS_BODY_HTML, LEGACY_STATUS_CSS } from './statusmenu-legacy-template.js';
-import { closeLayer, layerOf, openLayer, presentOverlay } from './overlay-layer.js';
+import { layerOf, presentOverlay } from './overlay-layer.js';
 import { renderVariablesEditor, VARIABLES_EDITOR_CSS } from './variables-editor.js';
 import { OVERVIEW_CSS, ovDefs, renderOverview } from './statusmenu-overview.js';
+import { DETAIL_CSS, detailNames, dtApply, hideDetail, showDetail } from './statusmenu-detail.js';
 import { TABKIT_CSS } from './statusmenu-tabkit.js';
 import { ATTRIBUTES_CSS, renderAttributesTab } from './statusmenu-attributes.js';
 import { ITEMS_CSS, renderItemsTab } from './statusmenu-items.js';
-import { FAMILIARS_CSS, renderFamiliarsTab } from './statusmenu-familiars.js';
+import { renderWardrobeTab, WARDROBE_CSS } from './statusmenu-wardrobe.js';
+import { familiarBond, FAMILIARS_CSS, renderFamiliarsTab } from './statusmenu-familiars.js';
 import { renderPeopleTab, renderWorldTab, WORLD_CSS } from './statusmenu-world.js';
-/** Tab bar, left to right. Overview and Wardrobe keep the containers of the original template. */
+/** Tab bar, left to right. Overview keeps the container of the original template. */
 const TABS = [
     { tab: 'overview', title: 'Overview', id: 'tab-tab-1' },
     { tab: 'attributes', title: 'Attributes', id: 'tab-attributes' },
     { tab: 'familiars', title: 'Familiars', id: 'tab-familiars' },
     { tab: 'items', title: 'Items', id: 'tab-items' },
-    { tab: 'wardrobe', title: 'Wardrobe', id: 'tab-outfits' },
+    { tab: 'wardrobe', title: 'Wardrobe', id: 'tab-wardrobe' },
     { tab: 'world', title: 'World', id: 'tab-world' },
     { tab: 'people', title: 'People', id: 'tab-people' },
     { tab: 'variables', title: 'Variables', id: 'tab-variables' },
@@ -147,17 +149,11 @@ function compressLocalImage(file) {
 }
 // Runtime layout corrections; the frozen legacy export remains unchanged.
 const STATUS_LAYOUT_CSS = `
-  :host { container-type:inline-size; }
+  :host { container:panel / inline-size; }
   .tab-nav { flex:0 0 auto; }
   .tab-btn { padding:10px 17px; white-space:nowrap; }
   .tab-content { flex:1 1 auto; height:auto; min-height:0; scrollbar-gutter:stable; }
 `;
-function hideDetailModal(modal) {
-    if (!modal)
-        return;
-    modal.style.display = 'none';
-    closeLayer(modal);
-}
 function shadowCss() {
     return LEGACY_STATUS_CSS
         .replace(/:root\s*\{/g, ':host {')
@@ -174,15 +170,17 @@ function shadowCss() {
         + 'dialog.ffsm-layer>#detail-modal,dialog.ffsm-layer>.img-popup-overlay{position:absolute!important;inset:0!important;}'
         + '.ve-snapshot-layout{display:flex;flex-direction:column;gap:8px;height:100%;min-height:0;}'
         + '.ve-snapshot-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 0 auto;padding:2px 0 0;}'
-        + '.ve-snapshot-note{flex:1;min-width:0;color:var(--text-secondary);font-size:.76em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'
+        + '.ve-snapshot-note{flex:1 1 320px;min-width:0;color:var(--text-secondary);font-size:.88em;overflow-wrap:anywhere;}'
         + '.ve-snapshot-layout>.ve-shell{flex:1 1 auto;height:auto;min-height:0;}'
         + STATUS_LAYOUT_CSS
         + OVERVIEW_CSS
         + TABKIT_CSS
+        + DETAIL_CSS
         + ATTRIBUTES_CSS
         + ITEMS_CSS
         + FAMILIARS_CSS
         + WORLD_CSS
+        + WARDROBE_CSS
         + VARIABLES_EDITOR_CSS;
 }
 function bindValues(root, data) {
@@ -249,139 +247,6 @@ function showImage(root, src) {
     const dismiss = presentOverlay(root, overlay);
     overlay.addEventListener('click', dismiss);
 }
-function formatDetail(container, value, depth = 0) {
-    const raw = legacyTupleValue(value);
-    if (!isRecord(raw) && !Array.isArray(raw)) {
-        container.appendChild(document.createTextNode(raw === null || raw === undefined ? 'null' : String(raw)));
-        return;
-    }
-    const entries = Array.isArray(raw) ? raw.map((child, index) => [String(index), child]) : Object.entries(raw);
-    for (const [key, child] of entries) {
-        if (['$meta', '$key', 'template'].includes(key))
-            continue;
-        const row = document.createElement('div');
-        row.className = 'detail-row';
-        row.style.paddingLeft = Math.min(depth * 8, 24) + 'px';
-        const keyElement = document.createElement('span');
-        keyElement.className = 'detail-key';
-        keyElement.textContent = (DETAIL_LABELS[key] ?? key) + ':';
-        const valueElement = document.createElement('span');
-        valueElement.className = 'detail-val';
-        if (isRecord(legacyTupleValue(child)) || Array.isArray(legacyTupleValue(child))) {
-            formatDetail(valueElement, child, depth + 1);
-        }
-        else {
-            valueElement.textContent = statusText(child, 'null');
-        }
-        row.append(keyElement, valueElement);
-        container.appendChild(row);
-    }
-}
-/** Field names the player sees most; everything else is shown as it is stored. */
-const DETAIL_LABELS = {
-    Name: 'Название', Desc: 'Описание', Appearance: 'Внешний вид', Look: 'Внешний вид', Type: 'Тип', Slot: 'Место', Rarity: 'Редкость',
-    Level: 'Уровень', Qty: 'Количество', Cost: 'Стоимость', State: 'Состояние', Severity: 'Сила', Cause: 'Причина', ClearWhen: 'Пройдёт, когда',
-    Status: 'Статус', Subject: 'О чём', Stance: 'Решает', Tension: 'Мешает', WeaponDamage: 'Урон', WeaponMagDamage: 'Маг. урон',
-    ArmorPDefBonus: 'P.DEF', ArmorMDefBonus: 'M.DEF', MaxHPBonus: 'HP', MaxMPBonus: 'MP', ReputationTier: 'Отношение', Reward: 'Награда', Difficulty: 'Сложность',
-};
-const LEGACY_DETAIL_HIDDEN_FIELDS = new Set(['$meta', '$key', 'template', 'name']);
-function legacyEditValue(raw) {
-    if (raw === 'true')
-        return true;
-    if (raw === 'false')
-        return false;
-    if (raw !== '' && raw.trim() !== '' && !Number.isNaN(Number(raw)))
-        return Number(raw);
-    try {
-        const parsed = JSON.parse(raw);
-        if (parsed !== null && typeof parsed === 'object')
-            return parsed;
-        if (parsed === null)
-            return null;
-    }
-    catch { }
-    return raw;
-}
-function showDetail(root, title, value, edit) {
-    const modal = root.getElementById('detail-modal');
-    const titleElement = root.getElementById('detail-title');
-    const body = root.getElementById('detail-body');
-    if (!modal || !titleElement || !body)
-        return;
-    titleElement.textContent = title;
-    const editableRecord = isRecord(legacyTupleValue(value)) ? legacyTupleValue(value) : null;
-    const renderReadOnly = () => {
-        body.replaceChildren();
-        formatDetail(body, value);
-        if (!edit || !editableRecord)
-            return;
-        const actions = document.createElement('div');
-        actions.style.cssText = 'margin-top:15px;display:flex;justify-content:flex-end;gap:8px;';
-        if (edit.onRemove) {
-            const remove = document.createElement('button');
-            remove.textContent = 'Удалить';
-            remove.disabled = edit.mutationDisabled;
-            remove.style.cssText = 'margin-right:auto;background:rgba(255,100,100,.15);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
-            remove.addEventListener('click', () => { hideDetailModal(modal); edit.onRemove?.(); });
-            actions.appendChild(remove);
-        }
-        const button = document.createElement('button');
-        button.textContent = '✏ Правка';
-        button.disabled = edit.mutationDisabled;
-        button.style.cssText = 'background:rgba(0,229,255,.15);border:1px solid rgba(0,229,255,.4);color:#00e5ff;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
-        button.addEventListener('click', () => {
-            body.replaceChildren();
-            const form = document.createElement('div');
-            form.style.cssText = 'padding-left:10px;border-left:2px solid var(--accent-primary);';
-            for (const [key, child] of Object.entries(editableRecord)) {
-                if (LEGACY_DETAIL_HIDDEN_FIELDS.has(key))
-                    continue;
-                const row = document.createElement('div');
-                row.style.cssText = 'padding:4px 0;border-bottom:1px dotted rgba(255,255,255,.1);display:flex;align-items:flex-start;gap:8px;';
-                const label = document.createElement('span');
-                label.textContent = (DETAIL_LABELS[key] ?? key) + ':';
-                label.style.cssText = 'color:var(--accent-primary);font-weight:bold;min-width:80px;padding-top:6px;flex-shrink:0;';
-                const input = document.createElement('textarea');
-                input.dataset.field = key;
-                input.style.cssText = 'flex:1;background:rgba(255,255,255,.08);border:1px solid var(--border-color);color:var(--text-primary);padding:4px 8px;border-radius:4px;font-size:.9em;font-family:inherit;resize:vertical;box-sizing:border-box;';
-                const shown = child !== null && typeof child === 'object' ? JSON.stringify(child, null, 2) : child === null || child === undefined ? '' : String(child);
-                input.defaultValue = shown;
-                const lineCount = shown.split('\n').length;
-                input.rows = Math.min(12, Math.max(2, lineCount, Math.ceil(shown.length / 40)));
-                row.append(label, input);
-                form.appendChild(row);
-            }
-            body.appendChild(form);
-            const editActions = document.createElement('div');
-            editActions.style.cssText = 'margin-top:15px;display:flex;justify-content:flex-end;gap:8px;';
-            const cancel = document.createElement('button');
-            cancel.textContent = 'Отмена';
-            cancel.style.cssText = 'background:rgba(255,100,100,.15);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
-            cancel.addEventListener('click', renderReadOnly);
-            const save = document.createElement('button');
-            save.textContent = '💾 Сохранить';
-            save.disabled = edit.mutationDisabled;
-            save.style.cssText = 'background:rgba(0,200,100,.2);border:1px solid rgba(0,200,100,.5);color:#00c864;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
-            save.addEventListener('click', () => {
-                const fields = {};
-                form.querySelectorAll('textarea[data-field]').forEach(input => {
-                    const field = input.dataset.field;
-                    if (field && input.value !== input.defaultValue)
-                        fields[field] = legacyEditValue(input.value);
-                });
-                edit.onSave(fields);
-                hideDetailModal(modal);
-            });
-            editActions.append(cancel, save);
-            body.appendChild(editActions);
-        });
-        actions.appendChild(button);
-        body.appendChild(actions);
-    };
-    renderReadOnly();
-    modal.style.display = 'flex';
-    openLayer(modal, () => hideDetailModal(modal));
-}
 function showEquipTarget(root, state, sourceOwner, itemKey, onIntent) {
     const owners = statusOwners(state);
     if (owners.length === 1) {
@@ -436,7 +301,7 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled, onLoca
     const local = readLocalImage(path);
     const urlInput = document.createElement('input');
     urlInput.type = 'text';
-    urlInput.placeholder = local ? '(Local image currently set) Enter URL to replace...' : 'https://...';
+    urlInput.placeholder = local ? 'Сейчас стоит файл с компьютера. Ссылка его заменит' : 'https://…';
     const current = imageStateValue(state, target);
     if (!local && /^https?:\/\//i.test(current))
         urlInput.value = current;
@@ -559,90 +424,6 @@ function wireImages(root, state, onIntent, mutationDisabled, onUnsupported, onLo
         });
     });
 }
-function renderWardrobe(shadow, options) {
-    const tabs = shadow.getElementById('outfit-owner-tabs');
-    const status = shadow.getElementById('outfit-status');
-    const wornList = shadow.getElementById('outfit-worn-list');
-    const wardrobeList = shadow.getElementById('outfit-wardrobe-list');
-    const wornCount = shadow.getElementById('outfit-worn-count');
-    const wardrobeCount = shadow.getElementById('outfit-wardrobe-count');
-    if (!tabs || !status || !wornList || !wardrobeList)
-        return;
-    const owners = statusOwners(options.state);
-    let selected = owners.some(owner => owner.id === options.selectedOwnerId) ? options.selectedOwnerId : owners[0]?.id || 'player';
-    const draw = () => {
-        tabs.replaceChildren();
-        for (const owner of owners) {
-            const button = document.createElement('button');
-            button.type = 'button';
-            button.className = 'outfit-owner-btn' + (owner.id === selected ? ' active' : '');
-            button.textContent = owner.label;
-            button.addEventListener('click', () => {
-                selected = owner.id;
-                options.onOwner(selected);
-                draw();
-            });
-            tabs.appendChild(button);
-        }
-        const owner = statusOwnerById(options.state, selected);
-        const garments = statusGarments(owner.record.Outfit);
-        const worn = garments.filter(item => item.worn);
-        const stored = garments.filter(item => !item.worn);
-        status.textContent = garments.length ? 'Наряд записан' : 'Будет создан моделью при следующем RP-ходе';
-        if (wornCount)
-            wornCount.textContent = String(worn.length);
-        if (wardrobeCount)
-            wardrobeCount.textContent = String(stored.length);
-        const fill = (container, items, emptyText) => {
-            container.replaceChildren();
-            if (!items.length) {
-                const empty = document.createElement('div');
-                empty.className = 'outfit-empty';
-                empty.textContent = emptyText;
-                container.appendChild(empty);
-                return;
-            }
-            for (const item of items) {
-                const card = document.createElement('div');
-                card.className = 'outfit-item';
-                const main = document.createElement('div');
-                main.className = 'outfit-item-main';
-                const name = document.createElement('div');
-                name.className = 'outfit-item-name';
-                name.textContent = item.name;
-                const badges = document.createElement('div');
-                badges.className = 'outfit-badges';
-                const badge = document.createElement('span');
-                badge.className = 'outfit-badge';
-                badge.textContent = item.slot;
-                badges.appendChild(badge);
-                main.append(name, badges);
-                const action = document.createElement('button');
-                action.type = 'button';
-                action.className = 'outfit-action';
-                action.textContent = item.worn ? 'Снять' : 'Надеть';
-                action.disabled = options.mutationDisabled;
-                action.addEventListener('click', event => {
-                    event.stopPropagation();
-                    options.onIntent({ type: 'outfit.wear', owner: owner.ref, itemKey: item.key, worn: !item.worn });
-                });
-                card.append(main, action);
-                for (const [textValue, className] of [[item.look, 'outfit-item-detail'], [item.state, 'outfit-item-detail outfit-item-state']]) {
-                    if (!textValue)
-                        continue;
-                    const detail = document.createElement('div');
-                    detail.className = className;
-                    detail.textContent = textValue;
-                    card.appendChild(detail);
-                }
-                container.appendChild(card);
-            }
-        };
-        fill(wornList, worn, garments.length ? 'Ничего не надето' : 'Одежда ещё не записана');
-        fill(wardrobeList, stored, 'Снятой одежды нет');
-    };
-    draw();
-}
 function installVariablesTab(shadow, options) {
     const tab = shadow.getElementById('tab-variables');
     if (!tab)
@@ -760,6 +541,7 @@ export function renderLegacyStatusMenu(options) {
     style.textContent = shadowCss();
     const body = document.createElement('div');
     body.className = 'status-body';
+    body.lang = 'ru';
     body.innerHTML = LEGACY_STATUS_BODY_HTML;
     // Shared icon shapes stay outside the tabs: inside a hidden tab their gradients would not paint.
     body.appendChild(ovDefs());
@@ -773,6 +555,9 @@ export function renderLegacyStatusMenu(options) {
         if (!options.mutationDisabled && window.confirm('Удалить «' + title + '»?'))
             options.onIntent({ type: 'variable.delete', path });
     };
+    const npcs = asRecord(asRecord(options.state.Narrative).NPCs);
+    detailNames(id => id === 'player' ? statusText(options.state.Mainchar.Name, id)
+        : /^npc_\d+$/.test(id) ? statusText(asRecord(npcs[id]).DisplayName ?? asRecord(asRecord(options.state.Familiar)[id]).DisplayName, id) : id);
     const hooks = {
         state: options.state,
         mutationDisabled: options.mutationDisabled,
@@ -785,12 +570,10 @@ export function renderLegacyStatusMenu(options) {
         intent: intent => options.onIntent(intent),
         detail: (title, value, path) => showDetail(shadow, title, value, path && {
             mutationDisabled: options.mutationDisabled,
-            onSave: fields => {
-                if (!Object.keys(fields).length)
-                    return;
+            onSave: edits => {
                 // A turn may have finished while the form was open: only the edited fields go on top of what is there now.
                 const now = path.reduce((node, key) => isRecord(node) ? node[key] : undefined, options.currentState?.() ?? options.state);
-                options.onIntent({ type: 'variable.set', path, value: { ...(isRecord(now) ? now : isRecord(value) ? value : {}), ...fields } });
+                options.onIntent({ type: 'variable.set', path, value: dtApply(isRecord(now) ? now : isRecord(value) ? value : {}, edits) });
             },
             onRemove: () => confirmRemove(title, path),
         }),
@@ -803,7 +586,7 @@ export function renderLegacyStatusMenu(options) {
     const renderOwnerTabs = () => {
         renderFamiliarsTab(tabElement('familiars'), hooks);
         renderItemsTab(tabElement('items'), hooks);
-        renderWardrobe(shadow, { ...options, selectedOwnerId: hooks.ownerId, onOwner: hooks.selectOwner });
+        renderWardrobeTab(tabElement('wardrobe'), hooks);
         wireImages(shadow, options.state, options.onIntent, options.mutationDisabled, options.onUnsupported, () => { paintOverview(); renderOwnerTabs(); });
     };
     const paintOverview = () => renderOverview(tabElement('overview'), options.state, {
@@ -812,6 +595,7 @@ export function renderLegacyStatusMenu(options) {
         showImage: src => showImage(shadow, src),
         imageFor,
         deleteQuest: (key, title) => confirmRemove(title, ['Mainchar', 'Quests', key]),
+        bond: id => familiarBond(options.state, id),
         openFamiliar: id => { hooks.selectOwner('familiar:' + id); openTab('familiars'); },
     });
     paintOverview();
@@ -827,9 +611,9 @@ export function renderLegacyStatusMenu(options) {
     selectTab(shadow, options.activeTab);
     const close = shadow.getElementById('detail-close-btn');
     const modal = shadow.getElementById('detail-modal');
-    close?.addEventListener('click', () => hideDetailModal(modal));
+    close?.addEventListener('click', () => hideDetail(modal));
     modal?.addEventListener('click', event => { if (event.target === modal)
-        hideDetailModal(modal); });
+        hideDetail(modal); });
     return host;
 }
 //# sourceMappingURL=statusmenu-legacy-view.js.map

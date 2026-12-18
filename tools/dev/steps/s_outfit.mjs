@@ -22,7 +22,7 @@ export default async (p) => {
   const shot = async name => p.screenshot({ path: name, clip: await p.locator('.ffsm-app').boundingBox() });
   await shot('outfit1.png');
   const root = p.locator('.ffsm-legacy-host');
-  await root.locator('#outfit-worn-list .outfit-action').first().click(); await p.waitForTimeout(1500); await shot('outfit2.png');
+  await root.locator('.tab-content.active').getByRole('button', { name: 'Снять' }).first().click(); await p.waitForTimeout(1500); await shot('outfit2.png');
   console.log('снял на панели:', outfit());
   const key = Object.keys(L.seen.state.state.Mainchar.Outfit);
   console.log('ход новым пресетом:', await L.turn(chat, 'n1 patch: ' + JSON.stringify([
