@@ -1,5 +1,6 @@
 import type { JsonPatchOperation } from '../json-patch.js';
 import type { FFMVUState, JsonValue } from '../state-schema.js';
+import { type CorePointAttribute } from './equipment-rules.js';
 export type GuiOwnerRef = {
     kind: 'player';
 } | {
@@ -24,6 +25,10 @@ export type GuiIntent = {
     owner: GuiOwnerRef;
     itemKey: string;
     worn: boolean;
+} | {
+    type: 'attribute.spend';
+    owner: GuiOwnerRef;
+    attribute: CorePointAttribute;
 } | {
     type: 'inventory.delete';
     owner: GuiOwnerRef;

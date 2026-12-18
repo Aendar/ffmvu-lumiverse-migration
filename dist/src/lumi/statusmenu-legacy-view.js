@@ -1,35 +1,27 @@
 import { asRecord, isRecord } from '../shared/domain/value-utils.js';
-import { familiarDisplayName, statusGarments, statusItems, statusLegacyDeletePath, statusNumber, statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
+import { statusGarments, statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
 import { LEGACY_STATUS_BODY_HTML, LEGACY_STATUS_CSS } from './statusmenu-legacy-template.js';
 import { closeLayer, layerOf, openLayer, presentOverlay } from './overlay-layer.js';
-import { isStatePathHiddenFromUi, renderVariablesEditor, VARIABLES_EDITOR_CSS } from './variables-editor.js';
-import { OVERVIEW_CSS, renderOverview } from './statusmenu-overview.js';
-const TAB_IDS = {
-    overview: 'tab-tab-1',
-    attributes: 'tab-tab-1770046656361',
-    familiars: 'tab-tab-1770138241595',
-    wardrobe: 'tab-outfits',
-    equipment: 'tab-tab-1770203490813',
-    items: 'tab-tab-1770205420551',
-    others: 'tab-tab-1770205502569',
-    ffstate: 'tab-ff-state',
-    variables: 'tab-variables',
-};
-const TAB_ORDER = [
-    'overview', 'attributes', 'familiars', 'wardrobe',
-    'equipment', 'items', 'others', 'ffstate', 'variables',
+import { renderVariablesEditor, VARIABLES_EDITOR_CSS } from './variables-editor.js';
+import { OVERVIEW_CSS, ovDefs, renderOverview } from './statusmenu-overview.js';
+import { TABKIT_CSS } from './statusmenu-tabkit.js';
+import { ATTRIBUTES_CSS, renderAttributesTab } from './statusmenu-attributes.js';
+import { ITEMS_CSS, renderItemsTab } from './statusmenu-items.js';
+import { FAMILIARS_CSS, renderFamiliarsTab } from './statusmenu-familiars.js';
+import { renderPeopleTab, renderWorldTab, WORLD_CSS } from './statusmenu-world.js';
+/** Tab bar, left to right. Overview and Wardrobe keep the containers of the original template. */
+const TABS = [
+    { tab: 'overview', title: 'Overview', id: 'tab-tab-1' },
+    { tab: 'attributes', title: 'Attributes', id: 'tab-attributes' },
+    { tab: 'familiars', title: 'Familiars', id: 'tab-familiars' },
+    { tab: 'items', title: 'Items', id: 'tab-items' },
+    { tab: 'wardrobe', title: 'Wardrobe', id: 'tab-outfits' },
+    { tab: 'world', title: 'World', id: 'tab-world' },
+    { tab: 'people', title: 'People', id: 'tab-people' },
+    { tab: 'variables', title: 'Variables', id: 'tab-variables' },
 ];
-const EMPTY_TEXT = {
-    simple: 'None',
-    quest: 'No active quests',
-    inventory: 'Empty inventory',
-    'equipment-action': 'Nothing equipped',
-};
 const PLACEHOLDER_IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 200'%3E%3Crect fill='%23e0e0e0' width='300' height='200'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='0.3em' fill='%23999' font-size='16' font-family='sans-serif'%3ENo Image%3C/text%3E%3C/svg%3E";
 const LOCAL_IMAGE_PREFIX = 'mzsb_img_';
-function record(value) {
-    return isRecord(value) ? value : {};
-}
 function legacyTupleValue(value) {
     return Array.isArray(value) && value.length >= 2 && typeof value[1] === 'string' ? value[0] : value;
 }
@@ -41,13 +33,6 @@ function getPath(root, path) {
         value = value[part];
     }
     return legacyTupleValue(value);
-}
-function numberAt(root, path) {
-    const raw = getPath(root, path);
-    if (raw === null || raw === undefined || raw === '' || raw === '???')
-        return null;
-    const value = Number(raw);
-    return Number.isFinite(value) ? value : null;
 }
 function imageStoragePath(target) {
     if (target.kind === 'player-avatar')
@@ -160,84 +145,12 @@ function compressLocalImage(file) {
         reader.readAsDataURL(file);
     });
 }
-function shownNumber(value) {
-    if (value === null)
-        return '—';
-    return String(Number.isInteger(value) ? value : Math.round(value * 10) / 10);
-}
-function setSlot(fragment, name, value) {
-    const element = fragment.querySelector('[data-slot="' + name + '"]');
-    if (!element)
-        return;
-    element.textContent = value;
-    if (value)
-        element.style.display = '';
-}
-function describe(raw) {
-    const value = legacyTupleValue(raw);
-    if (value === null || value === undefined)
-        return '';
-    if (!isRecord(value))
-        return String(value);
-    for (const key of ['Desc', 'description', 'name', 'type']) {
-        if (value[key] !== undefined)
-            return statusText(value[key], '');
-    }
-    return '';
-}
-function ownerRefForId(state, ownerId) {
-    return statusOwnerById(state, ownerId).ref;
-}
 // Runtime layout corrections; the frozen legacy export remains unchanged.
 const STATUS_LAYOUT_CSS = `
   :host { container-type:inline-size; }
   .tab-nav { flex:0 0 auto; }
   .tab-btn { padding:10px 17px; white-space:nowrap; }
   .tab-content { flex:1 1 auto; height:auto; min-height:0; scrollbar-gutter:stable; }
-  .ffmvu-familiar-sheet { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:8px; width:100%; min-width:0; align-items:start; }
-  .ffmvu-familiar-sheet>.prop-row-wrapper { width:auto!important; min-width:0; padding:0; }
-  .ffmvu-familiar-full { grid-column:1/-1; }
-  .ffmvu-familiar-portrait-col>.grid-group-card,.ffmvu-familiar-basic-col>.grid-group-card { height:auto; margin-top:0; }
-  .ffmvu-familiar-portrait-col .img-wrapper { width:100%!important; height:auto; display:block!important; }
-  .ffmvu-familiar-portrait-col .avatar-img { height:auto!important; max-height:none; aspect-ratio:3/4; object-fit:contain; }
-  .ffmvu-familiar-portrait-col .grid-group-content { margin:0; }
-  .ffmvu-familiar-portrait-col .prop-row-wrapper { padding:0; }
-  .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { display:grid; grid-template-columns:repeat(15,minmax(0,1fr)); gap:2px 12px; margin:0; }
-  .ffmvu-familiar-basic-col .ffmvu-familiar-field { width:auto!important; min-width:0; padding:0; grid-column:span 5; }
-  .ffmvu-familiar-basic-col .ffmvu-familiar-combat { grid-column:span 3; }
-  .ffmvu-familiar-basic-col .ffmvu-familiar-section,.ffmvu-familiar-aux-wrap { grid-column:1/-1; min-width:0; padding:0!important; }
-  .ffmvu-familiar-basic-col .prop-row { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px; font-size:14px; line-height:1.35; align-items:start; padding:3px 0; }
-  .ffmvu-familiar-basic-col .prop-label { margin:0; padding:0; }
-  .ffmvu-familiar-basic-col .prop-val { text-align:right; overflow-wrap:anywhere; }
-  .ffmvu-familiar-basic-col .nested-section-header { margin:6px 0 3px; }
-  .ffmvu-familiar-aux { margin:4px 0; }
-  .ffmvu-familiar-mini-title { font-size:14px; }
-  .ffmvu-familiar-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 8px; margin:0; }
-  .ffmvu-familiar-fields>.prop-row-wrapper { width:auto!important; min-width:0; padding:0; grid-column:1/-1; }
-  .ffmvu-familiar-fields>.prop-row-wrapper:nth-child(-n+2) { grid-column:span 1; }
-  .ffmvu-familiar-phys-grid { gap:10px 12px; padding-top:4px; }
-  .ffmvu-familiar-phys-head { font-size:14px; }
-  .ffmvu-interior-row { grid-template-columns:125px minmax(0,1fr); gap:12px; }
-  .ffmvu-interior-entry { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:6px; padding:4px 0; }
-  .ffmvu-interior-entry+.ffmvu-interior-entry { border-top:1px solid rgba(129,212,250,.16); }
-  .ffmvu-interior-text { font-size:15px; line-height:1.45; }
-  .ffmvu-interior-action { font-size:12px; min-height:26px; padding:3px 6px; align-self:start; }
-  @container (max-width:1000px) {
-    .ffmvu-familiar-sheet { grid-template-columns:minmax(0,1fr) minmax(0,3fr); }
-    .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { gap:2px 8px; }
-    .ffmvu-familiar-basic-col .ffmvu-familiar-combat { grid-column:span 5; }
-    .ffmvu-familiar-aux { grid-template-columns:1fr; }
-  }
-  @container (max-width:650px) {
-    .ffmvu-familiar-sheet { grid-template-columns:minmax(0,1fr); }
-    .ffmvu-familiar-sheet>.ffmvu-familiar-portrait-col { width:min(70%,240px)!important; justify-self:center; }
-    .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .ffmvu-familiar-basic-col .ffmvu-familiar-field { grid-column:span 1; }
-    .ffmvu-interior-row { grid-template-columns:minmax(0,1fr); gap:2px; }
-    .ffmvu-interior-entry { grid-template-columns:minmax(0,1fr) auto; }
-    .ffmvu-interior-text { grid-column:1/-1; }
-    .ffmvu-interior-action { justify-self:start; }
-  }
 `;
 function hideDetailModal(modal) {
     if (!modal)
@@ -263,13 +176,13 @@ function shadowCss() {
         + '.ve-snapshot-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 0 auto;padding:2px 0 0;}'
         + '.ve-snapshot-note{flex:1;min-width:0;color:var(--text-secondary);font-size:.76em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'
         + '.ve-snapshot-layout>.ve-shell{flex:1 1 auto;height:auto;min-height:0;}'
-        + '.ffmvu-familiar-portrait-col>.grid-group-card,.ffmvu-familiar-basic-col>.grid-group-card{height:100%;}.ffmvu-familiar-portrait-col>.grid-group-card{display:flex;flex-direction:column;}.ffmvu-familiar-portrait-col>.grid-group-card>.grid-group-content{flex:1;align-items:stretch;}.ffmvu-familiar-portrait-col .img-wrapper{height:100%;}.ffmvu-familiar-portrait-col .avatar-img{height:100%!important;max-height:306px;object-fit:contain;}'
-        + '.ffmvu-familiar-aux-wrap{padding-top:4px!important;padding-bottom:4px!important;}.ffmvu-familiar-aux{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;}.ffmvu-familiar-aux-box{min-width:0;padding:6px;border:1px solid rgba(0,229,255,.18);border-radius:4px;background:rgba(0,0,0,.16);}.ffmvu-familiar-mini-title{font-size:.82em;font-weight:700;color:var(--accent-primary);padding-bottom:3px;margin-bottom:4px;border-bottom:1px solid rgba(0,229,255,.2);}.ffmvu-familiar-fields{display:flex;flex-wrap:wrap;margin:0 -4px;}'
-        + '.ffmvu-familiar-phys-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px;}.ffmvu-familiar-phys-item{min-width:0;}.ffmvu-familiar-phys-head{display:flex;justify-content:space-between;gap:5px;margin-bottom:3px;color:var(--text-secondary);font-size:.78em;}.ffmvu-familiar-phys-head strong{color:var(--text-primary);font-weight:600;}.ffmvu-familiar-phys-item .stat-bar-track{height:7px;}'
-        + '.ffmvu-familiar-full{width:100%!important;flex:1 0 100%!important;padding-top:5px!important;}.ffmvu-familiar-interior{display:grid;}.ffmvu-interior-row{display:grid;grid-template-columns:135px minmax(0,1fr);gap:12px;padding:6px 4px;border-bottom:1px dashed rgba(255,255,255,.12);}.ffmvu-interior-row:last-child{border-bottom:0;}.ffmvu-interior-label{color:var(--text-secondary);font-weight:700;}.ffmvu-interior-stack{display:grid;gap:4px;min-width:0;}.ffmvu-interior-entry{display:flex;align-items:flex-start;gap:6px;min-width:0;}.ffmvu-interior-text{flex:1;min-width:0;color:var(--text-primary);overflow-wrap:anywhere;}.ffmvu-interior-action{flex:0 0 auto;background:transparent;border:1px solid rgba(0,229,255,.28);border-radius:3px;color:var(--text-secondary);padding:1px 5px;font:inherit;font-size:.7em;cursor:pointer;}.ffmvu-interior-action:disabled{opacity:.4;cursor:not-allowed;}.ffmvu-interior-lock{color:#9aaab2;font-style:italic;}'
-        + '@media(max-width:720px){.ffmvu-familiar-aux{grid-template-columns:1fr;}.ffmvu-interior-row{grid-template-columns:110px minmax(0,1fr);}}'
         + STATUS_LAYOUT_CSS
         + OVERVIEW_CSS
+        + TABKIT_CSS
+        + ATTRIBUTES_CSS
+        + ITEMS_CSS
+        + FAMILIARS_CSS
+        + WORLD_CSS
         + VARIABLES_EDITOR_CSS;
 }
 function bindValues(root, data) {
@@ -351,7 +264,7 @@ function formatDetail(container, value, depth = 0) {
         row.style.paddingLeft = Math.min(depth * 8, 24) + 'px';
         const keyElement = document.createElement('span');
         keyElement.className = 'detail-key';
-        keyElement.textContent = key + ':';
+        keyElement.textContent = (DETAIL_LABELS[key] ?? key) + ':';
         const valueElement = document.createElement('span');
         valueElement.className = 'detail-val';
         if (isRecord(legacyTupleValue(child)) || Array.isArray(legacyTupleValue(child))) {
@@ -364,6 +277,13 @@ function formatDetail(container, value, depth = 0) {
         container.appendChild(row);
     }
 }
+/** Field names the player sees most; everything else is shown as it is stored. */
+const DETAIL_LABELS = {
+    Name: 'Название', Desc: 'Описание', Appearance: 'Внешний вид', Look: 'Внешний вид', Type: 'Тип', Slot: 'Место', Rarity: 'Редкость',
+    Level: 'Уровень', Qty: 'Количество', Cost: 'Стоимость', State: 'Состояние', Severity: 'Сила', Cause: 'Причина', ClearWhen: 'Пройдёт, когда',
+    Status: 'Статус', Subject: 'О чём', Stance: 'Решает', Tension: 'Мешает', WeaponDamage: 'Урон', WeaponMagDamage: 'Маг. урон',
+    ArmorPDefBonus: 'P.DEF', ArmorMDefBonus: 'M.DEF', MaxHPBonus: 'HP', MaxMPBonus: 'MP', ReputationTier: 'Отношение', Reward: 'Награда', Difficulty: 'Сложность',
+};
 const LEGACY_DETAIL_HIDDEN_FIELDS = new Set(['$meta', '$key', 'template', 'name']);
 function legacyEditValue(raw) {
     if (raw === 'true')
@@ -397,8 +317,16 @@ function showDetail(root, title, value, edit) {
             return;
         const actions = document.createElement('div');
         actions.style.cssText = 'margin-top:15px;display:flex;justify-content:flex-end;gap:8px;';
+        if (edit.onRemove) {
+            const remove = document.createElement('button');
+            remove.textContent = 'Удалить';
+            remove.disabled = edit.mutationDisabled;
+            remove.style.cssText = 'margin-right:auto;background:rgba(255,100,100,.15);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
+            remove.addEventListener('click', () => { hideDetailModal(modal); edit.onRemove?.(); });
+            actions.appendChild(remove);
+        }
         const button = document.createElement('button');
-        button.textContent = '✏ Edit';
+        button.textContent = '✏ Правка';
         button.disabled = edit.mutationDisabled;
         button.style.cssText = 'background:rgba(0,229,255,.15);border:1px solid rgba(0,229,255,.4);color:#00e5ff;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
         button.addEventListener('click', () => {
@@ -411,13 +339,13 @@ function showDetail(root, title, value, edit) {
                 const row = document.createElement('div');
                 row.style.cssText = 'padding:4px 0;border-bottom:1px dotted rgba(255,255,255,.1);display:flex;align-items:flex-start;gap:8px;';
                 const label = document.createElement('span');
-                label.textContent = key + ':';
+                label.textContent = (DETAIL_LABELS[key] ?? key) + ':';
                 label.style.cssText = 'color:var(--accent-primary);font-weight:bold;min-width:80px;padding-top:6px;flex-shrink:0;';
                 const input = document.createElement('textarea');
                 input.dataset.field = key;
                 input.style.cssText = 'flex:1;background:rgba(255,255,255,.08);border:1px solid var(--border-color);color:var(--text-primary);padding:4px 8px;border-radius:4px;font-size:.9em;font-family:inherit;resize:vertical;box-sizing:border-box;';
                 const shown = child !== null && typeof child === 'object' ? JSON.stringify(child, null, 2) : child === null || child === undefined ? '' : String(child);
-                input.value = shown;
+                input.defaultValue = shown;
                 const lineCount = shown.split('\n').length;
                 input.rows = Math.min(12, Math.max(2, lineCount, Math.ceil(shown.length / 40)));
                 row.append(label, input);
@@ -427,18 +355,18 @@ function showDetail(root, title, value, edit) {
             const editActions = document.createElement('div');
             editActions.style.cssText = 'margin-top:15px;display:flex;justify-content:flex-end;gap:8px;';
             const cancel = document.createElement('button');
-            cancel.textContent = 'Cancel';
+            cancel.textContent = 'Отмена';
             cancel.style.cssText = 'background:rgba(255,100,100,.15);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
             cancel.addEventListener('click', renderReadOnly);
             const save = document.createElement('button');
-            save.textContent = '💾 Save';
+            save.textContent = '💾 Сохранить';
             save.disabled = edit.mutationDisabled;
             save.style.cssText = 'background:rgba(0,200,100,.2);border:1px solid rgba(0,200,100,.5);color:#00c864;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
             save.addEventListener('click', () => {
                 const fields = {};
                 form.querySelectorAll('textarea[data-field]').forEach(input => {
                     const field = input.dataset.field;
-                    if (field)
+                    if (field && input.value !== input.defaultValue)
                         fields[field] = legacyEditValue(input.value);
                 });
                 edit.onSave(fields);
@@ -469,13 +397,13 @@ function showEquipTarget(root, state, sourceOwner, itemKey, onIntent) {
     const content = document.createElement('div');
     content.style.cssText = 'background:#001f3f;border:1px solid #00e5ff;padding:20px;border-radius:8px;width:90%;max-width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;color:#e0f7fa;box-shadow:0 0 20px rgba(0,229,255,.2);box-sizing:border-box;';
     const title = document.createElement('h3');
-    title.textContent = 'Equip to...';
+    title.textContent = 'Кому надеть?';
     title.style.cssText = 'margin-top:0;color:#00e5ff;margin-bottom:15px;border-bottom:1px solid rgba(0,229,255,.3);padding-bottom:10px;';
     const list = document.createElement('div');
     list.style.cssText = 'display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;margin-bottom:15px;';
     for (const owner of owners) {
         const button = document.createElement('button');
-        button.textContent = owner.ref.kind === 'player' ? 'Main Character' : owner.label + ' (Familiar)';
+        button.textContent = owner.label;
         button.style.cssText = 'padding:12px;background:rgba(0,229,255,.1);border:1px solid rgba(0,229,255,.3);color:#e0f7fa;border-radius:4px;cursor:pointer;text-align:left;font-size:1em;';
         button.addEventListener('click', () => {
             onIntent({ type: 'equipment.equip', sourceOwner, targetOwner: owner.ref, itemKey });
@@ -483,7 +411,7 @@ function showEquipTarget(root, state, sourceOwner, itemKey, onIntent) {
         list.appendChild(button);
     }
     const cancel = document.createElement('button');
-    cancel.textContent = 'Cancel';
+    cancel.textContent = 'Отмена';
     cancel.style.cssText = 'width:100%;padding:10px;background:rgba(255,100,100,.1);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;border-radius:4px;cursor:pointer;font-weight:bold;';
     content.append(title, list, cancel);
     overlay.appendChild(content);
@@ -493,7 +421,7 @@ function showEquipTarget(root, state, sourceOwner, itemKey, onIntent) {
         dismiss(); });
     list.querySelectorAll('button').forEach(button => button.addEventListener('click', dismiss));
 }
-function openImageEditor(root, state, target, onIntent, mutationDisabled) {
+function openImageEditor(root, state, target, onIntent, mutationDisabled, onLocalImage) {
     const previous = root.getElementById('ffmvu-image-edit-overlay');
     (previous && layerOf(previous) ? layerOf(previous) : previous)?.remove();
     const overlay = document.createElement('div');
@@ -502,7 +430,7 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled) {
     const content = document.createElement('div');
     content.style.cssText = 'background:#001f3f;border:1px solid #00e5ff;padding:20px;border-radius:8px;width:90%;max-width:400px;max-height:90%;overflow:auto;color:#e0f7fa;box-shadow:0 0 20px rgba(0,0,0,.5);box-sizing:border-box;';
     const title = document.createElement('h3');
-    title.textContent = target.kind === 'world-map' ? 'Edit Map Image' : 'Edit Avatar';
+    title.textContent = target.kind === 'world-map' ? 'Картинка карты' : 'Портрет';
     title.style.cssText = 'margin:0 0 14px;color:#00e5ff;';
     const path = imageStoragePath(target);
     const local = readLocalImage(path);
@@ -514,20 +442,20 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled) {
         urlInput.value = current;
     urlInput.style.cssText = 'width:100%;padding:10px;background:rgba(255,255,255,.1);border:1px solid rgba(0,229,255,.3);color:#e0f7fa;border-radius:4px;box-sizing:border-box;';
     const save = document.createElement('button');
-    save.textContent = 'Save URL';
+    save.textContent = 'Сохранить ссылку';
     save.disabled = mutationDisabled;
     save.style.cssText = 'margin-top:8px;width:100%;padding:10px;background:rgba(0,229,255,.2);border:1px solid #00e5ff;color:#00e5ff;border-radius:4px;cursor:pointer;font-weight:bold;';
     const divider = document.createElement('div');
-    divider.textContent = '— or —';
+    divider.textContent = '— или —';
     divider.style.cssText = 'text-align:center;color:#81d4fa;margin:14px 0;';
     const browse = document.createElement('button');
-    browse.textContent = '📂 Browse Local File';
+    browse.textContent = '📂 Выбрать файл';
     browse.style.cssText = 'width:100%;padding:10px;background:rgba(0,229,255,.1);border:1px dashed rgba(0,229,255,.4);color:#81d4fa;border-radius:4px;cursor:pointer;font-weight:bold;';
     const hint = document.createElement('div');
-    hint.textContent = 'Local files are compressed and stored only in this browser (max 1920px, ~1.5MB), matching the legacy StatusMenu behavior.';
+    hint.textContent = 'Файл сжимается (до 1920 px, около 1,5 МБ) и хранится только в этом браузере.';
     hint.style.cssText = 'font-size:.8em;color:rgba(129,212,250,.75);margin-top:6px;';
     const close = document.createElement('button');
-    close.textContent = 'Cancel';
+    close.textContent = 'Отмена';
     close.style.cssText = 'margin-top:14px;width:100%;padding:9px;background:rgba(255,100,100,.08);border:1px solid rgba(255,100,100,.35);color:#ff9b9b;border-radius:4px;cursor:pointer;';
     const error = document.createElement('div');
     error.style.cssText = 'display:none;margin-top:8px;padding:7px 9px;border-radius:4px;background:rgba(255,90,90,.12);border:1px solid rgba(255,110,110,.4);color:#ffc4c4;font-size:.85em;';
@@ -562,28 +490,20 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled) {
             if (!file)
                 return;
             try {
-                browse.textContent = 'Processing...';
+                browse.textContent = 'Сжимаю…';
                 browse.setAttribute('disabled', 'true');
                 const encoded = await compressLocalImage(file);
                 writeLocalImage(path, encoded);
                 if (current)
                     onIntent({ type: 'image.set', target, value: '' });
-                const editButton = root.querySelector('.img-edit-btn[data-save-root="' + (target.kind === 'world-map' ? 'World' : target.kind === 'player-avatar' ? 'Mainchar' : 'Familiar') + '"]' + (target.kind === 'familiar-avatar' ? '[data-ffmvu-familiar-id="' + CSS.escape(target.id) + '"]' : ''));
-                const image = editButton?.closest('.img-wrapper')?.querySelector('img[data-bind-img]') ?? null;
-                if (image) {
-                    image.src = encoded;
-                    image.style.display = 'block';
-                    const placeholder = image.closest('.img-wrapper')?.querySelector('.ff25-avatar-placeholder');
-                    if (placeholder)
-                        placeholder.style.display = 'none';
-                }
+                onLocalImage();
                 dismiss();
             }
             catch (failure) {
                 showError(String(failure).includes('LOCAL_IMAGE_STORAGE_FAILED')
                     ? 'Не хватило места в хранилище браузера. Используй ссылку или удали старые локальные картинки.'
                     : 'Не удалось обработать картинку: ' + String(failure));
-                browse.textContent = '📂 Browse Local File';
+                browse.textContent = '📂 Выбрать файл';
                 browse.removeAttribute('disabled');
             }
         });
@@ -598,7 +518,7 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled) {
         dismiss(); });
     urlInput.focus();
 }
-function wireImages(root, state, onIntent, mutationDisabled, onUnsupported) {
+function wireImages(root, state, onIntent, mutationDisabled, onUnsupported, onLocalImage) {
     root.querySelectorAll('img[data-bind-img]').forEach(image => {
         image.removeAttribute('onclick');
         if (image.dataset.ffmvuImageViewBound !== '1') {
@@ -635,662 +555,9 @@ function wireImages(root, state, onIntent, mutationDisabled, onUnsupported) {
             event.stopPropagation();
             if (mutationDisabled)
                 return;
-            openImageEditor(root, state, target, onIntent, mutationDisabled);
+            openImageEditor(root, state, target, onIntent, mutationDisabled, onLocalImage);
         });
     });
-}
-function wireCheckboxes(root, onIntent, mutationDisabled) {
-    root.querySelectorAll('.ar-checkbox-input').forEach(input => {
-        const familiarId = input.dataset.ffmvuFamiliarId;
-        const field = input.getAttribute('data-save-leaf');
-        if (!familiarId || (field !== 'Is_present' && field !== 'Is_in_battle_team'))
-            return;
-        input.disabled = mutationDisabled;
-        if (input.dataset.ffmvuCheckboxBound === '1')
-            return;
-        input.dataset.ffmvuCheckboxBound = '1';
-        input.addEventListener('change', () => {
-            onIntent({ type: 'familiar.flag.set', familiarId, field, value: input.checked });
-        });
-    });
-}
-function wireCollapsibles(root) {
-    root.querySelectorAll('.list-collapse-header').forEach(header => {
-        if (header.dataset.ffmvuBound === '1')
-            return;
-        header.dataset.ffmvuBound = '1';
-        header.addEventListener('click', () => {
-            const body = header.nextElementSibling;
-            const arrow = header.querySelector('.list-collapse-arrow');
-            if (!body)
-                return;
-            const hidden = body.style.display === 'none';
-            body.style.display = hidden ? '' : 'none';
-            if (arrow)
-                arrow.textContent = hidden ? '▼' : '▶';
-        });
-    });
-}
-/** Prefer the record's display name; otherwise make the storage key readable. */
-function humanTitle(item, key) {
-    const named = statusText(item.Name ?? item.name ?? item.DisplayName ?? item.Title, '').trim();
-    return named || key.replace(/_+/g, ' ').trim();
-}
-function renderList(shadow, container, rawData, owner, options) {
-    const listType = container.getAttribute('data-list-type') || 'simple';
-    const listFullPath = container.getAttribute('data-bind-list-fullpath') || '';
-    const editableKind = container.getAttribute('data-allow-edit') === '1' && listFullPath === 'Mainchar.Skills' ? 'skill' :
-        container.getAttribute('data-allow-edit') === '1' && listFullPath === 'Mainchar.Talents' ? 'talent' :
-            null;
-    const worldCalcSection = container.getAttribute('data-allow-edit') === '1' && listFullPath === 'World_Calc.Factions' ? 'Factions' :
-        container.getAttribute('data-allow-edit') === '1' && listFullPath === 'World_Calc.Locations' ? 'Locations' :
-            container.getAttribute('data-allow-edit') === '1' && listFullPath === 'World_Calc.Ruins' ? 'Ruins' :
-                container.getAttribute('data-allow-edit') === '1' && listFullPath === 'World_Calc.Events' ? 'Events' :
-                    null;
-    const realEstateContainer = container.getAttribute('data-allow-edit') === '1' && listFullPath === 'Mainchar.Real_estate';
-    const templateId = listType === 'inventory' ? 'tmpl-inventory' :
-        listType === 'equipment-action' ? 'tmpl-equipment-action' :
-            listType === 'quest' ? 'tmpl-quest' :
-                listType === 'grid' ? 'tmpl-grid' :
-                    'tmpl-simple';
-    const template = shadow.getElementById(templateId);
-    if (!template)
-        return;
-    const data = asRecord(legacyTupleValue(rawData));
-    const entries = Object.entries(data).filter(([key]) => !['$meta', '$key', 'template'].includes(key));
-    container.replaceChildren();
-    container.className = listType === 'inventory' ? 'list-inventory-view' : listType === 'grid' ? 'list-grid-view' : '';
-    if (!entries.length) {
-        const empty = document.createElement('div');
-        empty.textContent = EMPTY_TEXT[listType] || 'None';
-        empty.style.cssText = listType === 'inventory' || listType === 'grid'
-            ? 'grid-column:1/-1;text-align:center;color:var(--text-secondary);'
-            : 'text-align:center;color:var(--text-secondary);padding:10px;';
-        container.appendChild(empty);
-        return;
-    }
-    const pageSize = 5;
-    const paged = listType !== 'inventory' && listType !== 'grid' && entries.length > pageSize;
-    let page = 0;
-    const draw = () => {
-        container.replaceChildren();
-        const visible = paged ? entries.slice(page * pageSize, page * pageSize + pageSize) : entries;
-        for (const [key, raw] of visible) {
-            const realEstateSection = realEstateContainer && ['Estates', 'Buildings', 'Assets'].includes(key)
-                ? key
-                : null;
-            const fragment = template.content.cloneNode(true);
-            const itemRecord = record(legacyTupleValue(raw));
-            const title = humanTitle(itemRecord, key);
-            const desc = describe(raw);
-            const qtyValue = itemRecord.Qty ?? itemRecord.qty;
-            const qty = qtyValue !== undefined && Number(qtyValue) >= 1 ? 'x' + String(qtyValue) : '';
-            setSlot(fragment, 'title', title);
-            setSlot(fragment, 'name', title);
-            if (listType === 'inventory') {
-                const hiddenDesc = fragment.querySelector('[data-slot="desc"]');
-                if (hiddenDesc) {
-                    hiddenDesc.textContent = desc;
-                    hiddenDesc.style.display = 'none';
-                }
-            }
-            else {
-                setSlot(fragment, 'desc', desc);
-            }
-            setSlot(fragment, 'qty', qty);
-            setSlot(fragment, 'difficulty', statusText(itemRecord.Difficulty ?? itemRecord.difficulty, ''));
-            setSlot(fragment, 'reward-text', statusText(itemRecord.Reward ?? itemRecord.reward, ''));
-            setSlot(fragment, 'status', statusText(itemRecord.Status ?? itemRecord.status, ''));
-            setSlot(fragment, 'LastUpdated', statusText(itemRecord.LastUpdated, ''));
-            const rootElement = fragment.firstElementChild;
-            if (rootElement) {
-                rootElement.style.cursor = 'pointer';
-                rootElement.addEventListener('click', () => {
-                    if (editableKind === 'skill') {
-                        showDetail(shadow, title, raw, {
-                            mutationDisabled: options.mutationDisabled,
-                            onSave: fields => options.onIntent({ type: 'skill.update', skillKey: key, fields }),
-                        });
-                    }
-                    else if (editableKind === 'talent') {
-                        showDetail(shadow, title, raw, {
-                            mutationDisabled: options.mutationDisabled,
-                            onSave: fields => options.onIntent({ type: 'talent.update', talentKey: key, fields }),
-                        });
-                    }
-                    else if (worldCalcSection) {
-                        showDetail(shadow, title, raw, {
-                            mutationDisabled: options.mutationDisabled,
-                            onSave: fields => options.onIntent({ type: 'worldcalc.update', section: worldCalcSection, itemKey: key, fields }),
-                        });
-                    }
-                    else if (realEstateSection) {
-                        showDetail(shadow, title, raw, {
-                            mutationDisabled: options.mutationDisabled,
-                            onSave: fields => options.onIntent({ type: 'realestate.update', section: realEstateSection, fields }),
-                        });
-                    }
-                    else {
-                        showDetail(shadow, title, raw);
-                    }
-                });
-            }
-            const allowDelete = container.getAttribute('data-allow-delete') === '1';
-            const deleteButton = fragment.querySelector('.list-delete-btn:not(.action-delete-btn)');
-            if (deleteButton) {
-                if (!allowDelete)
-                    deleteButton.style.display = 'none';
-                else
-                    deleteButton.addEventListener('click', event => {
-                        event.stopPropagation();
-                        if (options.mutationDisabled)
-                            return;
-                        if (editableKind === 'skill') {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'skill.delete', skillKey: key });
-                            return;
-                        }
-                        if (editableKind === 'talent') {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'talent.delete', talentKey: key });
-                            return;
-                        }
-                        if (worldCalcSection) {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'worldcalc.delete', section: worldCalcSection, itemKey: key });
-                            return;
-                        }
-                        if (realEstateSection) {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'realestate.clear', section: realEstateSection });
-                            return;
-                        }
-                        if (listType === 'inventory' && owner) {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'inventory.delete', owner, itemKey: key });
-                            return;
-                        }
-                        const legacyDeletePath = statusLegacyDeletePath(owner, container.getAttribute('data-bind-list') || '', key);
-                        if (legacyDeletePath) {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'variable.delete', path: legacyDeletePath });
-                            return;
-                        }
-                        options.onUnsupported('Delete/edit for ' + listType + ' is still waiting for its typed StateService intent.');
-                    });
-            }
-            const menuButton = fragment.querySelector('.item-menu-btn');
-            const actionMenu = fragment.querySelector('.item-action-menu');
-            const equipButton = fragment.querySelector('.action-equip-btn');
-            const actionDelete = fragment.querySelector('.action-delete-btn');
-            if (menuButton && actionMenu && owner) {
-                const item = statusItems({ [key]: raw })[0];
-                menuButton.textContent = item?.equippable ? '⚔' : '⋮';
-                menuButton.title = item?.equippable ? 'Equip / Actions' : 'Actions';
-                menuButton.addEventListener('click', event => {
-                    event.stopPropagation();
-                    const open = actionMenu.style.display !== 'block';
-                    shadow.querySelectorAll('.item-action-menu').forEach(menu => { menu.style.display = 'none'; });
-                    actionMenu.style.display = open ? 'block' : 'none';
-                });
-                actionMenu.addEventListener('click', event => event.stopPropagation());
-                if (equipButton) {
-                    equipButton.style.display = item?.equippable ? 'block' : 'none';
-                    equipButton.disabled = options.mutationDisabled;
-                    equipButton.addEventListener('click', event => {
-                        event.stopPropagation();
-                        actionMenu.style.display = 'none';
-                        showEquipTarget(shadow, options.state, owner, key, options.onIntent);
-                    });
-                }
-                if (actionDelete) {
-                    actionDelete.style.display = allowDelete ? 'block' : 'none';
-                    actionDelete.disabled = options.mutationDisabled;
-                    actionDelete.addEventListener('click', event => {
-                        event.stopPropagation();
-                        actionMenu.style.display = 'none';
-                        if (allowDelete && window.confirm('Удалить «' + title + '»?'))
-                            options.onIntent({ type: 'inventory.delete', owner, itemKey: key });
-                    });
-                }
-            }
-            const unequip = fragment.querySelector('.unequip-btn');
-            if (unequip && owner) {
-                unequip.disabled = options.mutationDisabled;
-                unequip.addEventListener('click', event => {
-                    event.stopPropagation();
-                    options.onIntent({ type: 'equipment.unequip', owner, equipmentKey: key });
-                });
-            }
-            fragment.querySelectorAll('[data-slot="reward"]').forEach(element => {
-                if (statusText(itemRecord.Reward ?? itemRecord.reward, ''))
-                    element.style.display = 'block';
-            });
-            fragment.querySelectorAll('[data-slot="status-row"]').forEach(element => {
-                if (statusText(itemRecord.Status ?? itemRecord.status, ''))
-                    element.style.display = 'block';
-            });
-            fragment.querySelectorAll('[data-slot="last-updated-row"]').forEach(element => {
-                if (statusText(itemRecord.LastUpdated, ''))
-                    element.style.display = 'block';
-            });
-            container.appendChild(fragment);
-        }
-        if (paged) {
-            const bar = document.createElement('div');
-            bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:8px 4px;margin-top:8px;border-top:1px solid rgba(255,255,255,.1);';
-            const prev = document.createElement('button');
-            const next = document.createElement('button');
-            const info = document.createElement('span');
-            prev.textContent = '<';
-            next.textContent = '>';
-            info.textContent = String(page + 1) + ' / ' + String(Math.ceil(entries.length / pageSize));
-            info.style.cssText = 'color:var(--text-secondary);font-size:.85em;';
-            for (const button of [prev, next])
-                button.style.cssText = 'background:rgba(0,229,255,.1);border:1px solid rgba(0,229,255,.3);color:#00e5ff;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:1em;min-width:36px;';
-            prev.disabled = page === 0;
-            next.disabled = page >= Math.ceil(entries.length / pageSize) - 1;
-            prev.addEventListener('click', event => { event.stopPropagation(); if (page > 0) {
-                page -= 1;
-                draw();
-            } });
-            next.addEventListener('click', event => { event.stopPropagation(); if (!next.disabled) {
-                page += 1;
-                draw();
-            } });
-            bar.append(prev, info, next);
-            container.appendChild(bar);
-        }
-    };
-    draw();
-}
-function renderNestedLists(shadow, root, data, owner, options) {
-    root.querySelectorAll('[data-bind-list]').forEach(container => {
-        const path = container.getAttribute('data-bind-list');
-        if (!path)
-            return;
-        renderList(shadow, container, getPath(data, path), owner, options);
-    });
-    wireCollapsibles(root);
-}
-function instantiateRecordBlock(shadow, containerId, data, owner, options) {
-    const container = shadow.getElementById(containerId);
-    if (!container)
-        return;
-    const templateId = container.getAttribute('data-template');
-    const template = templateId ? shadow.getElementById(templateId) : null;
-    if (!template)
-        return;
-    container.replaceChildren();
-    const wrapper = document.createElement('div');
-    wrapper.style.display = 'contents';
-    wrapper.appendChild(template.content.cloneNode(true));
-    container.appendChild(wrapper);
-    bindValues(wrapper, data);
-    renderNestedLists(shadow, wrapper, data, owner, options);
-    wireCheckboxes(wrapper, options.onIntent, options.mutationDisabled);
-}
-function familiarIdentity(state, id, member) {
-    const explicit = statusText(member.Identity, '');
-    if (explicit)
-        return explicit;
-    const key = id.trim().toLowerCase();
-    const name = familiarDisplayName(member, id).toLowerCase();
-    for (const [npcId, rawNpc] of Object.entries(asRecord(state.Narrative.NPCs))) {
-        if (!isRecord(rawNpc))
-            continue;
-        const display = statusText(rawNpc.DisplayName ?? rawNpc.Name, '').trim().toLowerCase();
-        const aliases = Array.isArray(rawNpc.Aliases) ? rawNpc.Aliases.map(value => String(value).trim().toLowerCase()) : [];
-        if ((key && (display === key || aliases.includes(key))) || (name && (display === name || aliases.includes(name))))
-            return npcId;
-    }
-    return '—';
-}
-function familiarGroupWrapper(root, title) {
-    const target = title.trim().toLowerCase();
-    for (const header of Array.from(root.querySelectorAll('.grid-group-header'))) {
-        if ((header.textContent || '').trim().toLowerCase() !== target)
-            continue;
-        return header.closest('.prop-row-wrapper');
-    }
-    return null;
-}
-function removeLegacyFamiliarProfileRows(root) {
-    for (const path of [
-        'Familiar.Hair_Style', 'Familiar.Personality', 'Familiar.Physical_Features',
-        'Familiar.ExSkill', 'Familiar.Bio', 'Familiar.Biography', 'Familiar.Secret',
-    ]) {
-        const bound = root.querySelector('[data-bind-fullpath="' + path + '"]');
-        bound?.closest('.prop-row-wrapper')?.remove();
-    }
-    for (const header of Array.from(root.querySelectorAll('.nested-section-header'))) {
-        if ((header.textContent || '').trim().toLowerCase() === 'biography') {
-            header.closest('.prop-row-wrapper')?.remove();
-        }
-    }
-}
-function renderFamiliarPhysiology(member) {
-    const box = document.createElement('section');
-    box.className = 'ffmvu-familiar-aux-box';
-    const title = document.createElement('div');
-    title.className = 'ffmvu-familiar-mini-title';
-    title.textContent = 'Physiology';
-    const grid = document.createElement('div');
-    grid.className = 'ffmvu-familiar-phys-grid';
-    const specs = [
-        ['Hunger', 'Physiology.Hunger', 'bar-orange'],
-        ['Thirst', 'Physiology.Thirst', 'bar-blue'],
-        ['Bladder', 'Physiology.Bladder', 'bar-yellow'],
-        ['Arousal', 'Physiology.Arousal', 'bar-pink'],
-    ];
-    for (const [label, path, colorClass] of specs) {
-        const value = numberAt(member, path);
-        const item = document.createElement('div');
-        item.className = 'ffmvu-familiar-phys-item';
-        const head = document.createElement('div');
-        head.className = 'ffmvu-familiar-phys-head';
-        const key = document.createElement('span');
-        key.textContent = label;
-        const shown = document.createElement('strong');
-        shown.textContent = shownNumber(value);
-        head.append(key, shown);
-        const track = document.createElement('div');
-        track.className = 'stat-bar-track';
-        const fill = document.createElement('div');
-        fill.className = 'stat-bar-fill ' + colorClass;
-        fill.style.width = Math.max(0, Math.min(100, (value ?? 0) * 10)) + '%';
-        track.appendChild(fill);
-        item.append(head, track);
-        grid.appendChild(item);
-    }
-    box.append(title, grid);
-    return box;
-}
-function prepareFamiliarLayout(root, member) {
-    removeLegacyFamiliarProfileRows(root);
-    const direct = Array.from(root.children);
-    const portrait = direct[0];
-    const basic = direct[1];
-    root.classList.add('ffmvu-familiar-sheet');
-    portrait?.classList.add('ffmvu-familiar-portrait-col');
-    portrait?.querySelector('.grid-group-header')?.remove();
-    basic?.classList.add('ffmvu-familiar-basic-col');
-    const basicContent = basic?.querySelector(':scope > .grid-group-card > .grid-group-content');
-    if (!basicContent)
-        return;
-    let section = '';
-    for (const row of Array.from(basicContent.children)) {
-        const heading = row.querySelector('.nested-section-header');
-        if (heading && !row.querySelector('.grid-group-card')) {
-            section = (heading.textContent || '').trim().toLowerCase();
-            row.classList.add('ffmvu-familiar-section');
-        }
-        else if (row.querySelector(':scope > .prop-row,:scope > .stat-bar-box')) {
-            row.classList.add('ffmvu-familiar-field');
-            if (section === 'combat stats')
-                row.classList.add('ffmvu-familiar-combat');
-        }
-    }
-    const combatHeader = Array.from(basicContent.querySelectorAll('.nested-section-header'))
-        .find(header => (header.textContent || '').trim().toLowerCase() === 'combat stats');
-    const combatWrapper = combatHeader?.closest('.prop-row-wrapper') ?? null;
-    const auxWrapper = document.createElement('div');
-    auxWrapper.className = 'prop-row-wrapper ffmvu-familiar-aux-wrap';
-    auxWrapper.style.width = '100%';
-    const aux = document.createElement('div');
-    aux.className = 'ffmvu-familiar-aux';
-    const familiarBox = document.createElement('section');
-    familiarBox.className = 'ffmvu-familiar-aux-box';
-    const familiarTitle = document.createElement('div');
-    familiarTitle.className = 'ffmvu-familiar-mini-title';
-    familiarTitle.textContent = 'Familiar';
-    const familiarFields = document.createElement('div');
-    familiarFields.className = 'ffmvu-familiar-fields';
-    const fieldPaths = [
-        'Familiar.Is_present', 'Familiar.Is_in_battle_team', 'Familiar.Familiar_Status',
-        'Familiar.Identity', 'Familiar.Location',
-    ];
-    fieldPaths.forEach((fieldPath, index) => {
-        const row = basicContent.querySelector('[data-bind-fullpath="' + fieldPath + '"]')
-            ?.closest('.prop-row-wrapper');
-        if (!row)
-            return;
-        row.style.width = index < 2 ? '49%' : '100%';
-        familiarFields.appendChild(row);
-    });
-    familiarBox.append(familiarTitle, familiarFields);
-    aux.append(familiarBox, renderFamiliarPhysiology(member));
-    auxWrapper.appendChild(aux);
-    if (combatWrapper)
-        basicContent.insertBefore(auxWrapper, combatWrapper);
-    else
-        basicContent.appendChild(auxWrapper);
-}
-function renderFamiliarInterior(member, familiarId, options) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'prop-row-wrapper ffmvu-familiar-full';
-    wrapper.style.width = '100%';
-    const card = document.createElement('div');
-    card.className = 'grid-group-card';
-    const heading = document.createElement('div');
-    heading.className = 'grid-group-header';
-    heading.textContent = 'Familiar Interior';
-    const panel = document.createElement('div');
-    panel.className = 'ffmvu-familiar-interior';
-    const addRow = (labelText, content) => {
-        const row = document.createElement('div');
-        row.className = 'ffmvu-interior-row';
-        const label = document.createElement('div');
-        label.className = 'ffmvu-interior-label';
-        label.textContent = labelText;
-        row.append(label, content);
-        panel.appendChild(row);
-    };
-    const collection = (title, domain) => {
-        const stack = document.createElement('div');
-        stack.className = 'ffmvu-interior-stack';
-        const entries = Object.entries(record(member[domain]));
-        if (!entries.length) {
-            const empty = document.createElement('div');
-            empty.className = 'ffmvu-interior-text';
-            empty.textContent = '—';
-            stack.appendChild(empty);
-            addRow(title, stack);
-            return;
-        }
-        for (const [key, raw] of entries) {
-            const entry = record(raw);
-            const line = document.createElement('div');
-            line.className = 'ffmvu-interior-entry';
-            const entryText = document.createElement('div');
-            entryText.className = 'ffmvu-interior-text';
-            entryText.textContent = domain === 'InnerThreads'
-                ? [statusText(entry.Subject, ''), statusText(entry.Stance, ''), statusText(entry.Tension, '')].filter(Boolean).join(' · ') || key
-                : [statusText(entry.State, key), statusText(entry.Severity, '')].filter(Boolean).join(' · ');
-            const edit = document.createElement('button');
-            edit.type = 'button';
-            edit.className = 'ffmvu-interior-action';
-            edit.textContent = 'Edit';
-            edit.disabled = options.mutationDisabled;
-            edit.addEventListener('click', () => {
-                const next = window.prompt('Edit ' + title + ' entry as JSON:', JSON.stringify(entry, null, 2));
-                if (next === null)
-                    return;
-                try {
-                    options.onIntent({ type: 'variable.set', path: ['Familiar', familiarId, domain, key], value: JSON.parse(next) });
-                }
-                catch {
-                    window.alert('Expected valid JSON.');
-                }
-            });
-            const resolve = document.createElement('button');
-            resolve.type = 'button';
-            resolve.className = 'ffmvu-interior-action';
-            resolve.textContent = 'Resolve';
-            resolve.disabled = options.mutationDisabled;
-            resolve.addEventListener('click', () => {
-                if (window.confirm('Resolve ' + key + '?'))
-                    options.onIntent({ type: 'variable.delete', path: ['Familiar', familiarId, domain, key] });
-            });
-            line.append(entryText, edit, resolve);
-            stack.appendChild(line);
-        }
-        addRow(title, stack);
-    };
-    collection('Conditions', 'Conditions');
-    collection('Mental states', 'MentalStates');
-    collection('Inner threads', 'InnerThreads');
-    const agenda = record(member.Agenda);
-    const agendaStack = document.createElement('div');
-    agendaStack.className = 'ffmvu-interior-stack';
-    const agendaLine = document.createElement('div');
-    agendaLine.className = 'ffmvu-interior-entry';
-    const agendaText = document.createElement('div');
-    agendaText.className = 'ffmvu-interior-text';
-    agendaText.textContent = statusText(agenda.CurrentGoal ?? agenda.NextAction, '—');
-    agendaLine.appendChild(agendaText);
-    if (Object.keys(agenda).length) {
-        const edit = document.createElement('button');
-        edit.type = 'button';
-        edit.className = 'ffmvu-interior-action';
-        edit.textContent = 'Edit';
-        edit.disabled = options.mutationDisabled;
-        edit.addEventListener('click', () => {
-            const next = window.prompt('Edit Agenda as JSON:', JSON.stringify(agenda, null, 2));
-            if (next === null)
-                return;
-            try {
-                options.onIntent({ type: 'variable.set', path: ['Familiar', familiarId, 'Agenda'], value: JSON.parse(next) });
-            }
-            catch {
-                window.alert('Expected valid JSON.');
-            }
-        });
-        const resolve = document.createElement('button');
-        resolve.type = 'button';
-        resolve.className = 'ffmvu-interior-action';
-        resolve.textContent = 'Resolve';
-        resolve.disabled = options.mutationDisabled;
-        resolve.addEventListener('click', () => options.onIntent({ type: 'variable.set', path: ['Familiar', familiarId, 'Agenda'], value: { Status: 'resolved' } }));
-        agendaLine.append(edit, resolve);
-    }
-    agendaStack.appendChild(agendaLine);
-    addRow('Agenda', agendaStack);
-    const secret = document.createElement('div');
-    secret.className = (statusNumber(member.Affection) ?? 0) >= 90 ? 'ffmvu-interior-text' : 'ffmvu-interior-text ffmvu-interior-lock';
-    secret.textContent = (statusNumber(member.Affection) ?? 0) >= 90 ? statusText(member.Secret, '—') : 'Requires 90% Affection';
-    addRow('Secret', secret);
-    card.append(heading, panel);
-    wrapper.appendChild(card);
-    return wrapper;
-}
-function renderFamiliars(shadow, options) {
-    const container = shadow.getElementById('blk-blk-1770140160072');
-    const template = shadow.getElementById('tpl-blk-blk-1770140160072');
-    if (!container || !template)
-        return;
-    const entries = Object.entries(asRecord(options.state.Familiar)).filter(([, value]) => isRecord(value));
-    container.replaceChildren();
-    if (!entries.length) {
-        const empty = document.createElement('div');
-        empty.style.cssText = 'width:100%;text-align:center;padding:10px;color:#666;';
-        empty.textContent = 'No Data';
-        container.appendChild(empty);
-        return;
-    }
-    let page = 0;
-    const pageSize = 5;
-    const pageCount = Math.max(1, Math.ceil(entries.length / pageSize));
-    const draw = () => {
-        container.replaceChildren();
-        const addPager = (position) => {
-            const bar = document.createElement('div');
-            bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:6px 4px;width:100%;flex-basis:100%;flex-shrink:0;box-sizing:border-box;'
-                + (position === 'top' ? 'margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,.1);' : 'margin-top:8px;border-top:1px solid rgba(255,255,255,.1);');
-            const prev = document.createElement('button');
-            const next = document.createElement('button');
-            const select = document.createElement('select');
-            const info = document.createElement('span');
-            prev.textContent = '<';
-            next.textContent = '>';
-            prev.disabled = page === 0;
-            next.disabled = page >= pageCount - 1;
-            for (const button of [prev, next])
-                button.style.cssText = 'background:transparent;border:1px solid rgba(0,229,255,.5);color:#00e5ff;width:30px;height:30px;border-radius:4px;cursor:pointer;font-weight:bold;';
-            info.textContent = String(page + 1) + ' / ' + String(pageCount);
-            info.style.cssText = 'font-size:.9em;color:#aaa;';
-            prev.addEventListener('click', () => { if (page > 0) {
-                page -= 1;
-                draw();
-            } });
-            next.addEventListener('click', () => { if (page < pageCount - 1) {
-                page += 1;
-                draw();
-            } });
-            bar.appendChild(prev);
-            if (position === 'top') {
-                for (let index = 0; index < entries.length; index += 1) {
-                    const [id, raw] = entries[index];
-                    const option = document.createElement('option');
-                    option.value = String(index);
-                    option.textContent = familiarDisplayName(raw, id);
-                    if (index === page * pageSize)
-                        option.selected = true;
-                    select.appendChild(option);
-                }
-                select.addEventListener('change', () => { page = Math.floor(Number(select.value) / pageSize); draw(); });
-                bar.appendChild(select);
-            }
-            bar.append(info, next);
-            container.appendChild(bar);
-        };
-        addPager('top');
-        const start = page * pageSize;
-        for (const [id, raw] of entries.slice(start, start + pageSize)) {
-            const member = raw;
-            const anchor = document.createElement('div');
-            anchor.style.cssText = 'height:0;margin:0;padding:0;width:100%;flex-basis:100%;flex-shrink:0;';
-            container.appendChild(anchor);
-            const wrapper = document.createElement('div');
-            wrapper.appendChild(template.content.cloneNode(true));
-            container.appendChild(wrapper);
-            bindValues(wrapper, member);
-            wrapper.querySelectorAll('[data-bind-val="Name"]').forEach(element => { element.textContent = familiarDisplayName(member, id); });
-            const identity = wrapper.querySelector('[data-bind-val="Identity"]');
-            if (identity)
-                identity.textContent = familiarIdentity(options.state, id, member);
-            const secret = wrapper.querySelector('[data-bind-val="Secret"]');
-            if (secret)
-                secret.textContent = (statusNumber(member.Affection) ?? 0) >= 90 ? statusText(member.Secret, '') : 'Require 90% Affection';
-            const corePoints = wrapper.querySelector('[data-bind-val="Core-points"]');
-            if (corePoints && (statusNumber(member['Core-points']) ?? 0) > 0) {
-                corePoints.style.color = 'red';
-                corePoints.style.fontWeight = 'bold';
-            }
-            prepareFamiliarLayout(wrapper, member);
-            renderNestedLists(shadow, wrapper, member, { kind: 'familiar', id }, options);
-            const inventory = familiarGroupWrapper(wrapper, 'Inventory');
-            const equipment = familiarGroupWrapper(wrapper, 'Equipments');
-            const interior = renderFamiliarInterior(member, id, options);
-            wrapper.appendChild(interior);
-            if (inventory) {
-                inventory.classList.add('ffmvu-familiar-full');
-                inventory.style.width = '100%';
-                wrapper.appendChild(inventory);
-            }
-            if (equipment) {
-                equipment.classList.add('ffmvu-familiar-full');
-                equipment.style.width = '100%';
-                wrapper.appendChild(equipment);
-            }
-            wrapper.querySelectorAll('.img-edit-btn[data-save-root="Familiar"]').forEach(button => { button.dataset.ffmvuFamiliarId = id; });
-            wrapper.querySelectorAll('.ar-checkbox-input').forEach(input => { input.dataset.ffmvuFamiliarId = id; });
-            wireCheckboxes(wrapper, options.onIntent, options.mutationDisabled);
-        }
-        if (pageCount > 1)
-            addPager('bottom');
-    };
-    draw();
 }
 function renderWardrobe(shadow, options) {
     const tabs = shadow.getElementById('outfit-owner-tabs');
@@ -1376,154 +643,10 @@ function renderWardrobe(shadow, options) {
     };
     draw();
 }
-function renderFfState(shadow, state) {
-    const root = shadow.getElementById('ffsm-root');
-    const search = shadow.getElementById('ffsm-search');
-    if (!root || !search)
-        return;
-    root.replaceChildren();
-    const primitive = (value) => value === null || value === undefined || typeof value !== 'object';
-    const label = (value) => {
-        if (value === null)
-            return 'null';
-        if (value === undefined)
-            return '—';
-        if (typeof value === 'boolean')
-            return value ? 'true' : 'false';
-        if (Array.isArray(value) && value.length === 2 && typeof value[1] === 'string')
-            return String(value[0]);
-        if (Array.isArray(value))
-            return value.every(primitive) ? value.map(label).join(', ') : '[' + value.length + ']';
-        if (isRecord(value))
-            return '{' + Object.keys(value).length + '}';
-        return String(value);
-    };
-    const visibleEntries = (value, path) => {
-        const entries = Array.isArray(value)
-            ? value.map((child, index) => [String(index), child])
-            : Object.entries(record(value));
-        return entries.filter(([key]) => !isStatePathHiddenFromUi([...path, key]));
-    };
-    const count = (value, path = []) => visibleEntries(value, path).length;
-    const rows = (container, value, depth, path) => {
-        if (primitive(value)) {
-            const element = document.createElement('div');
-            element.className = 'ffsm-val';
-            element.textContent = label(value);
-            container.appendChild(element);
-            return;
-        }
-        const entries = visibleEntries(value, path);
-        if (!entries.length) {
-            const empty = document.createElement('div');
-            empty.className = 'ffsm-empty';
-            empty.textContent = 'No data';
-            container.appendChild(empty);
-            return;
-        }
-        for (const [key, item] of entries) {
-            const itemPath = [...path, key];
-            if (primitive(item) || (Array.isArray(item) && item.every(primitive))) {
-                const row = document.createElement('div');
-                row.className = 'ffsm-row';
-                const keyElement = document.createElement('div');
-                keyElement.className = 'ffsm-key';
-                keyElement.textContent = key;
-                const valueElement = document.createElement('div');
-                valueElement.className = 'ffsm-val';
-                valueElement.textContent = label(item);
-                const lower = key.toLowerCase();
-                if (['bond', 'sparks', 'grudge'].includes(lower) && Number.isFinite(Number(item))) {
-                    const bar = document.createElement('div');
-                    bar.className = 'ffsm-relbar';
-                    const fill = document.createElement('div');
-                    fill.className = 'ffsm-relfill';
-                    const n = Number(item);
-                    fill.style.width = Math.max(0, Math.min(100, lower === 'bond' ? (n + 100) / 2 : n)) + '%';
-                    bar.appendChild(fill);
-                    valueElement.appendChild(bar);
-                }
-                row.append(keyElement, valueElement);
-                container.appendChild(row);
-                continue;
-            }
-            const details = document.createElement('details');
-            details.className = 'ffsm-node';
-            details.dataset.uiKey = 'ff:' + JSON.stringify(itemPath);
-            details.open = depth < 1;
-            const summary = document.createElement('summary');
-            summary.textContent = key;
-            const counter = document.createElement('span');
-            counter.className = 'ffsm-count';
-            counter.textContent = String(count(item, itemPath));
-            summary.appendChild(counter);
-            const body = document.createElement('div');
-            body.className = 'ffsm-body';
-            rows(body, item, depth + 1, itemPath);
-            details.append(summary, body);
-            container.appendChild(details);
-        }
-    };
-    const section = (title, value, open, path = []) => {
-        const details = document.createElement('details');
-        details.className = 'ffsm-top';
-        details.dataset.uiKey = 'ffs:' + title;
-        details.open = open;
-        const summary = document.createElement('summary');
-        summary.textContent = title;
-        const counter = document.createElement('span');
-        counter.className = 'ffsm-count';
-        counter.textContent = String(count(value, path));
-        summary.appendChild(counter);
-        const body = document.createElement('div');
-        body.className = 'ffsm-body';
-        rows(body, value, 0, path);
-        details.append(summary, body);
-        root.appendChild(details);
-    };
-    const narrative = state.Narrative;
-    if (!isRecord(narrative)) {
-        const empty = document.createElement('div');
-        empty.className = 'ffsm-empty';
-        empty.textContent = 'Narrative state is not initialized yet.';
-        root.appendChild(empty);
-    }
-    else {
-        section('Scene / Turn', { Version: narrative.Version, Turn: narrative.Turn, NextNpcId: narrative.NextNpcId, Scene: narrative.Scene || {} }, true);
-        section('NPC Registry', narrative.NPCs || {}, true, ['Narrative', 'NPCs']);
-        section('Relationships', narrative.Relationships || {}, true, ['Narrative', 'Relationships']);
-        section('Player Conditions', state.Mainchar.Conditions || {}, false, ['Mainchar', 'Conditions']);
-        section('GM Notes', narrative.GM_Notes || {}, false, ['Narrative', 'GM_Notes']);
-        section('WorldSim', narrative.WorldSim || {}, false, ['Narrative', 'WorldSim']);
-    }
-    const filter = () => {
-        const query = search.value.trim().toLocaleLowerCase('ru');
-        root.querySelectorAll(':scope > .ffsm-top').forEach(sectionElement => {
-            const matches = !query || (sectionElement.textContent || '').toLocaleLowerCase('ru').includes(query);
-            sectionElement.hidden = !matches;
-            if (query && matches && sectionElement instanceof HTMLDetailsElement)
-                sectionElement.open = true;
-        });
-    };
-    search.addEventListener('input', filter);
-    const buttons = shadow.querySelectorAll('#tab-ff-state .ffsm-toolbar .ffsm-btn');
-    buttons[0]?.removeAttribute('onclick');
-    buttons[1]?.removeAttribute('onclick');
-    buttons[0]?.addEventListener('click', () => root.querySelectorAll('details').forEach(details => { details.open = true; }));
-    buttons[1]?.addEventListener('click', () => root.querySelectorAll('details').forEach(details => { details.open = false; }));
-}
 function installVariablesTab(shadow, options) {
-    const nav = shadow.querySelector('.tab-nav');
-    const container = shadow.querySelector('.status-container');
-    if (!nav || !container)
+    const tab = shadow.getElementById('tab-variables');
+    if (!tab)
         return;
-    const button = document.createElement('div');
-    button.className = 'tab-btn';
-    button.textContent = 'Variables';
-    nav.appendChild(button);
-    const tab = document.createElement('div');
-    tab.id = 'tab-variables';
-    tab.className = 'tab-content';
     const layout = document.createElement('div');
     layout.className = 've-snapshot-layout';
     const tools = document.createElement('div');
@@ -1597,27 +720,35 @@ function installVariablesTab(shadow, options) {
         onIntent: options.onIntent,
     }));
     tab.appendChild(layout);
-    container.appendChild(tab);
 }
-function selectInitialTab(shadow, options) {
-    const select = (tab, notify) => {
-        shadow.querySelectorAll('.tab-content').forEach(element => element.classList.remove('active'));
-        shadow.querySelectorAll('.tab-btn').forEach(element => element.classList.remove('active'));
-        shadow.getElementById(TAB_IDS[tab])?.classList.add('active');
-        const index = TAB_ORDER.indexOf(tab);
-        const button = shadow.querySelectorAll('.tab-nav > .tab-btn')[index];
-        button?.classList.add('active');
-        if (notify)
-            options.onTab(tab);
-    };
-    shadow.querySelectorAll('.tab-nav > .tab-btn').forEach((button, index) => {
-        button.removeAttribute('onclick');
-        const tab = TAB_ORDER[index];
-        if (!tab)
-            return;
-        button.addEventListener('click', () => select(tab, true));
-    });
-    select(options.activeTab, false);
+/** The template's own tab bar and the tabs it no longer has are replaced by `TABS`. */
+function buildTabs(shadow) {
+    const nav = shadow.querySelector('.tab-nav');
+    const container = shadow.querySelector('.status-container');
+    if (!nav || !container)
+        return;
+    const ids = new Set(TABS.map(item => item.id));
+    container.querySelectorAll('.tab-content').forEach(tab => { if (!ids.has(tab.id))
+        tab.remove(); });
+    nav.replaceChildren();
+    for (const { tab, title, id } of TABS) {
+        const button = document.createElement('div');
+        button.className = 'tab-btn';
+        button.dataset.tab = tab;
+        button.textContent = title;
+        nav.appendChild(button);
+        if (shadow.getElementById(id))
+            continue;
+        const content = document.createElement('div');
+        content.id = id;
+        content.className = 'tab-content' + (tab === 'variables' ? '' : ' tk-tab');
+        container.appendChild(content);
+    }
+}
+function selectTab(shadow, tab) {
+    const id = TABS.find(item => item.tab === tab)?.id ?? TABS[0].id;
+    shadow.querySelectorAll('.tab-content').forEach(element => element.classList.toggle('active', element.id === id));
+    shadow.querySelectorAll('.tab-nav > .tab-btn').forEach(element => element.classList.toggle('active', element.dataset.tab === tab));
 }
 export function renderLegacyStatusMenu(options) {
     localImageScope = String(options.chatId ?? '');
@@ -1630,54 +761,72 @@ export function renderLegacyStatusMenu(options) {
     const body = document.createElement('div');
     body.className = 'status-body';
     body.innerHTML = LEGACY_STATUS_BODY_HTML;
+    // Shared icon shapes stay outside the tabs: inside a hidden tab their gradients would not paint.
+    body.appendChild(ovDefs());
     shadow.append(style, body);
+    buildTabs(shadow);
     installVariablesTab(shadow, options);
-    const overviewTab = shadow.getElementById(TAB_IDS.overview);
-    if (overviewTab) {
-        renderOverview(overviewTab, options.state, {
+    const tabElement = (tab) => shadow.getElementById(TABS.find(item => item.tab === tab).id);
+    const openTab = (tab) => { selectTab(shadow, tab); options.onTab(tab); };
+    const imageFor = (path) => readLocalImage(path) || statusText(getPath(options.state, path), '');
+    const confirmRemove = (title, path) => {
+        if (!options.mutationDisabled && window.confirm('Удалить «' + title + '»?'))
+            options.onIntent({ type: 'variable.delete', path });
+    };
+    const hooks = {
+        state: options.state,
+        mutationDisabled: options.mutationDisabled,
+        ownerId: statusOwnerById(options.state, options.selectedOwnerId).id,
+        selectOwner: ownerId => {
+            hooks.ownerId = ownerId;
+            options.onOwner(ownerId);
+            renderOwnerTabs();
+        },
+        intent: intent => options.onIntent(intent),
+        detail: (title, value, path) => showDetail(shadow, title, value, path && {
             mutationDisabled: options.mutationDisabled,
-            showDetail: (title, value) => showDetail(shadow, title, value),
-            showImage: src => showImage(shadow, src),
-            imageFor: path => readLocalImage(path) || statusText(getPath(options.state, path), ''),
-            deleteQuest: (key, title) => {
-                if (options.mutationDisabled)
+            onSave: fields => {
+                if (!Object.keys(fields).length)
                     return;
-                const path = statusLegacyDeletePath({ kind: 'player' }, 'Quests', key);
-                if (!path) {
-                    options.onUnsupported('Quest delete is not mapped to a typed intent.');
-                    return;
-                }
-                if (window.confirm('Удалить «' + title + '»?'))
-                    options.onIntent({ type: 'variable.delete', path });
+                // A turn may have finished while the form was open: only the edited fields go on top of what is there now.
+                const now = path.reduce((node, key) => isRecord(node) ? node[key] : undefined, options.currentState?.() ?? options.state);
+                options.onIntent({ type: 'variable.set', path, value: { ...(isRecord(now) ? now : isRecord(value) ? value : {}), ...fields } });
             },
-            openFamiliars: () => {
-                shadow.querySelectorAll('.tab-nav > .tab-btn')[TAB_ORDER.indexOf('familiars')]?.click();
-            },
-        });
-    }
+            onRemove: () => confirmRemove(title, path),
+        }),
+        remove: confirmRemove,
+        showImage: src => showImage(shadow, src),
+        imageFor,
+        equip: (ownerId, itemKey) => showEquipTarget(shadow, options.state, statusOwnerById(options.state, ownerId).ref, itemKey, options.onIntent),
+    };
+    /** Familiars, Items and Wardrobe show the same selected owner. */
+    const renderOwnerTabs = () => {
+        renderFamiliarsTab(tabElement('familiars'), hooks);
+        renderItemsTab(tabElement('items'), hooks);
+        renderWardrobe(shadow, { ...options, selectedOwnerId: hooks.ownerId, onOwner: hooks.selectOwner });
+        wireImages(shadow, options.state, options.onIntent, options.mutationDisabled, options.onUnsupported, () => { paintOverview(); renderOwnerTabs(); });
+    };
+    const paintOverview = () => renderOverview(tabElement('overview'), options.state, {
+        mutationDisabled: options.mutationDisabled,
+        showDetail: (title, value) => showDetail(shadow, title, value),
+        showImage: src => showImage(shadow, src),
+        imageFor,
+        deleteQuest: (key, title) => confirmRemove(title, ['Mainchar', 'Quests', key]),
+        openFamiliar: id => { hooks.selectOwner('familiar:' + id); openTab('familiars'); },
+    });
+    paintOverview();
+    renderAttributesTab(tabElement('attributes'), hooks);
+    renderWorldTab(tabElement('world'), hooks);
+    renderPeopleTab(tabElement('people'), hooks);
     shadow.querySelectorAll('[onclick]').forEach(element => element.removeAttribute('onclick'));
     bindValues(shadow, options.state);
-    const player = { kind: 'player' };
-    instantiateRecordBlock(shadow, 'blk-blk-1770135834327', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770046675226', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770136606429', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770136622937', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770203491926', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205452062', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205519586', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205524852', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205528854', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205538619', options.state.World, null, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1776467005665', options.state.World_Calc, null, options);
-    renderFamiliars(shadow, options);
-    renderWardrobe(shadow, options);
-    renderFfState(shadow, options.state);
-    wireImages(shadow, options.state, options.onIntent, options.mutationDisabled, options.onUnsupported);
-    wireCollapsibles(shadow);
-    selectInitialTab(shadow, options);
+    renderOwnerTabs();
+    shadow.querySelectorAll('.tab-nav > .tab-btn').forEach(button => {
+        button.addEventListener('click', () => openTab(button.dataset.tab));
+    });
+    selectTab(shadow, options.activeTab);
     const close = shadow.getElementById('detail-close-btn');
     const modal = shadow.getElementById('detail-modal');
-    close?.removeAttribute('onclick');
     close?.addEventListener('click', () => hideDetailModal(modal));
     modal?.addEventListener('click', event => { if (event.target === modal)
         hideDetailModal(modal); });

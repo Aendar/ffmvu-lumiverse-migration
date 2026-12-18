@@ -21,6 +21,19 @@ export declare function applyEquipmentAggregateStatDelta(owner: MutableRecord, b
  * inventing an inventory transfer.
  */
 export declare function assertEquipmentCapacity(owner: MutableRecord): void;
+export declare const DERIVED_STATS: readonly ["Hp_max", "Mp_max", "Sta_max", "Physical_attack", "Physical_defense", "Magic_attack", "Magic_defense", "Magic_assist"];
+export type DerivedStat = typeof DERIVED_STATS[number];
+/** What the worn equipment adds directly to each derived stat. */
+export declare function equipmentDerivedBonus(owner: MutableRecord): Record<DerivedStat, number>;
+/** Derived stats by the rules alone: level, attributes and worn equipment. */
+export declare function derivedStats(owner: MutableRecord): Record<DerivedStat, number>;
+export declare const CORE_POINT_ATTRIBUTES: readonly ["Strength", "Agility", "Constitution", "Intelligence", "Wisdom"];
+export type CorePointAttribute = typeof CORE_POINT_ATTRIBUTES[number];
+/**
+ * One free core point becomes +1 to an attribute. Derived values move by the
+ * difference the point makes, so whatever else they hold (a buff) stays.
+ */
+export declare function spendCorePoint(owner: MutableRecord, attribute: CorePointAttribute): void;
 /**
  * Canonical current derived-stat formula owner. This runs only while preparing
  * a new explicit transaction; historical replay never calls it.

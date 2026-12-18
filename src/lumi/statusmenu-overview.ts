@@ -16,13 +16,13 @@ export interface OverviewHooks {
   /** Browser-local image for a storage path, else the state value, else ''. */
   imageFor(path: string): string;
   deleteQuest(key: string, title: string): void;
-  openFamiliars(): void;
+  openFamiliar(id: string): void;
 }
 
 const OV_SVG_NS = 'http://www.w3.org/2000/svg';
 const ovLastFill = new Map<string, number>();
 
-type OvVesselKind = 'bladder' | 'thirst' | 'hunger' | 'reserve' | 'arousal';
+export type OvVesselKind = 'bladder' | 'thirst' | 'hunger' | 'reserve' | 'arousal';
 
 const OV_HEART = 'M26 46 C20 41 5 32 5 19 C5 11 11 6 17 6 C21 6 24 8 26 12 C28 8 31 6 35 6 C41 6 47 11 47 19 C47 32 32 41 26 46Z';
 const OV_DROP = 'M26 3 C26 3 44 23 44 33 A18 18 0 1 1 8 33 C8 23 26 3 26 3Z';
@@ -188,14 +188,14 @@ export const OVERVIEW_CSS = `
   }
 `;
 
-function ovEl<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
+export function ovEl<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text?: string): HTMLElementTagNameMap[K] {
   const element = document.createElement(tag);
   if (className) element.className = className;
   if (text !== undefined) element.textContent = text;
   return element;
 }
 
-function ovGet(root: unknown, path: string): unknown {
+export function ovGet(root: unknown, path: string): unknown {
   let value: unknown = root;
   for (const part of path.split('.').filter(Boolean)) {
     if (!isRecord(value)) return undefined;
@@ -204,29 +204,29 @@ function ovGet(root: unknown, path: string): unknown {
   return tupleValue(value);
 }
 
-function ovNum(root: unknown, path: string): number | null {
+export function ovNum(root: unknown, path: string): number | null {
   const raw = ovGet(root, path);
   if (raw === null || raw === undefined || raw === '' || typeof raw === 'object') return null;
   const value = Number(raw);
   return Number.isFinite(value) ? value : null;
 }
 
-function ovStr(root: unknown, path: string): string {
+export function ovStr(root: unknown, path: string): string {
   const value = statusText(ovGet(root, path), '').trim();
   return value === '???' ? '' : value;
 }
 
-function ovShown(value: number | null): string {
+export function ovShown(value: number | null): string {
   if (value === null) return '—';
   return String(Number.isInteger(value) ? value : Math.round(value * 10) / 10);
 }
 
-function ovPct(current: number | null, maximum: number | null): number {
+export function ovPct(current: number | null, maximum: number | null): number {
   if (current === null || maximum === null || maximum <= 0) return 0;
   return Math.max(0, Math.min(100, current / maximum * 100));
 }
 
-function ovNeedPct(value: number | null): number {
+export function ovNeedPct(value: number | null): number {
   return value === null ? 0 : Math.max(0, Math.min(100, value * 10));
 }
 
@@ -255,7 +255,7 @@ function ovReserveBand(current: number | null, capacity: number | null): string 
   return 'пусто';
 }
 
-function ovFillAttrs(element: Element, key: string, mode: 'v' | 'h' | 'w', pct: number): void {
+export function ovFillAttrs(element: Element, key: string, mode: 'v' | 'h' | 'w', pct: number): void {
   element.setAttribute('data-ov-key', key);
   element.setAttribute('data-ov-mode', mode);
   element.setAttribute('data-ov-pct', String(pct));
@@ -275,7 +275,7 @@ function ovApplyFill(element: Element, pct: number): void {
   }
 }
 
-function ovDefs(): HTMLElement {
+export function ovDefs(): HTMLElement {
   const holder = ovEl('div', 'ov-defs');
   holder.setAttribute('aria-hidden', 'true');
   let defs = '';
@@ -288,7 +288,7 @@ function ovDefs(): HTMLElement {
   return holder;
 }
 
-function ovVessel(kind: OvVesselKind, key: string, pct: number, mini = false): HTMLElement {
+export function ovVessel(kind: OvVesselKind, key: string, pct: number, mini = false): HTMLElement {
   const shape = OV_SHAPES[kind];
   const holder = ovEl('span');
   holder.style.display = 'contents';
@@ -498,7 +498,7 @@ function ovFace(name: string, src: string, hooks: OverviewHooks): HTMLElement {
   return face;
 }
 
-function ovBar(label: string, cls: string, key: string, current: number | null, maximum: number | null): HTMLElement {
+export function ovBar(label: string, cls: string, key: string, current: number | null, maximum: number | null): HTMLElement {
   const row = ovEl('div', 'ov-bar');
   const track = ovEl('div', 'ov-bar-track');
   const fill = ovEl('div', 'ov-bar-fill ' + cls);
@@ -545,8 +545,8 @@ function ovFamiliars(state: FFMVUState, npcs: OvNpc[], hooks: OverviewHooks): HT
   for (const { id, member } of entries) {
     const name = familiarDisplayName(member, id);
     const row = ovEl('div', 'ov-fam');
-    row.title = 'Открыть вкладку Familiars';
-    row.addEventListener('click', () => hooks.openFamiliars());
+    row.title = 'Открыть на вкладке Familiars';
+    row.addEventListener('click', () => hooks.openFamiliar(id));
 
     const who = ovEl('div', 'ov-who');
     const text = ovEl('div', 'ov-who-text');
@@ -722,21 +722,9 @@ function ovQuests(state: FFMVUState, hooks: OverviewHooks): HTMLElement {
   return card;
 }
 
-/** Replaces the Overview tab's content. Call before image binding. */
-export function renderOverview(tab: HTMLElement, state: FFMVUState, hooks: OverviewHooks): void {
-  const npcs = ovSceneNpcs(state);
-  const hasFamiliars = Object.values(asRecord(state.Familiar)).some(isRecord);
-  const grid = ovEl('div', 'ov-grid');
-
-  const left = ovEl('div', 'ov-col');
-  left.append(ovHero(state, hooks), ovKit(state));
-  const center = ovEl('div', 'ov-col ov-center');
-  center.append(ovScene(state, npcs, hasFamiliars), ovFamiliars(state, npcs, hooks));
-
-  grid.append(ovWorld(state), left, center, ovPhysiology(state, hooks), ovQuests(state, hooks));
-  tab.replaceChildren(ovDefs(), grid);
-
-  const fills = Array.from(tab.querySelectorAll('[data-ov-key]'));
+/** Move every marked fill from where it was on the previous render to its new level. */
+export function ovAnimateFills(root: ParentNode): void {
+  const fills = Array.from(root.querySelectorAll('[data-ov-key]'));
   for (const fill of fills) ovApplyFill(fill, ovLastFill.get(fill.getAttribute('data-ov-key') || '') ?? 0);
   const settle = () => {
     for (const fill of fills) {
@@ -748,4 +736,20 @@ export function renderOverview(tab: HTMLElement, state: FFMVUState, hooks: Overv
   };
   if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => requestAnimationFrame(settle));
   else settle();
+}
+
+/** Replaces the Overview tab's content. Call before image binding; `ovDefs()` must be in the same root. */
+export function renderOverview(tab: HTMLElement, state: FFMVUState, hooks: OverviewHooks): void {
+  const npcs = ovSceneNpcs(state);
+  const hasFamiliars = Object.values(asRecord(state.Familiar)).some(isRecord);
+  const grid = ovEl('div', 'ov-grid');
+
+  const left = ovEl('div', 'ov-col');
+  left.append(ovHero(state, hooks), ovKit(state));
+  const center = ovEl('div', 'ov-col ov-center');
+  center.append(ovScene(state, npcs, hasFamiliars), ovFamiliars(state, npcs, hooks));
+
+  grid.append(ovWorld(state), left, center, ovPhysiology(state, hooks), ovQuests(state, hooks));
+  tab.replaceChildren(grid);
+  ovAnimateFills(tab);
 }

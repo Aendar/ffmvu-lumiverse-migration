@@ -39,7 +39,7 @@ cd /home/claude/scratch && VW=1290 CLIP=ov.png node drive.mjs ./steps/s_ov4.mjs 
 
 - `VW=1290` + высота панели 690 дают окно StatusMenu 1232×690 — ровно как на экране владельца. `s_ov4.mjs` печатает размеры вкладки (`client` 1215×751 внутренних px) и `scrollH`: если `scrollH > client[1]`, что-то не влезло.
 - После `deploy.sh` всегда открывать скриншот и смотреть глазами.
-- Остальные `steps/*.mjs` — готовые сценарии прошлых проверок: `s_tabs` (все вкладки подряд), `s_equip*` (экипировка), `s_user` (гардероб снять/надеть), `s_edit`/`s_ve*` (редактор переменных), `s_fork` (ветка чата), `s_recover` (сломать чат сообщением в обход расширения и восстановить), `s_import` (экспорт/импорт снапшота), `s_toast*`, `s_overlay`. Часть может устареть вместе с интерфейсом — читать перед запуском.
+- Остальные `steps/*.mjs` — готовые сценарии прошлых проверок: `s_newtabs` (все кнопки Attributes, Items, Familiars, World, People на стейте с фамильярами: `SNAP`, по умолчанию `snap_full.json` из `make_snapshot.mjs`), `s_tab1` (снимок вкладки: `TAB=Items CHAT=<id>`), `s_user` (гардероб снять/надеть), `s_edit`/`s_ve*` (редактор переменных), `s_fork` (ветка чата), `s_recover` (сломать чат сообщением в обход расширения и восстановить), `s_import` (экспорт/импорт снапшота), `s_toast*`. Часть может устареть вместе с интерфейсом — читать перед запуском.
 
 ### Ходы с ответами модели
 
@@ -71,6 +71,7 @@ ln -sfn /home/claude/scratch/harness /home/claude/scratch/hroot/h
 (cd /home/claude/scratch/hroot && nohup python3 -m http.server 8811 --bind 127.0.0.1 >/tmp/h.log 2>&1 &)
 cd /home/claude/scratch && node hshot.mjs state_full h_full.png        # 1232×680, как хост в Lumiverse
 node hshot.mjs state_full h_short.png 1232 540                       # низкая панель
+node harness/tabshot.mjs state_full attributes,items@familiar:npc_0009 690   # вкладки по одной, печатает, что не влезло
 node hint.mjs                                                        # клики: (i), квест, ×, баффы, строка фамильяра
 ```
 

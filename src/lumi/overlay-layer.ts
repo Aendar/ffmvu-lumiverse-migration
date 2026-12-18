@@ -10,11 +10,25 @@ export function layerOf(element: HTMLElement): HTMLDialogElement | null {
   return parent instanceof HTMLDialogElement && parent.classList.contains('ffsm-layer') ? parent : null;
 }
 
+const layerClosedListeners = new Set<() => void>();
+
+/** Runs after any overlay closes; returns the unsubscribe function. */
+export function onLayerClosed(listener: () => void): () => void {
+  layerClosedListeners.add(listener);
+  return () => { layerClosedListeners.delete(listener); };
+}
+
+/** True while the player has an overlay of this menu open. */
+export function layerIsOpen(root: ShadowRoot | HTMLElement | null): boolean {
+  return Boolean(root?.querySelector('dialog.ffsm-layer[open]'));
+}
+
 export function openLayer(element: HTMLElement, onCancel: () => void): void {
   let layer = layerOf(element);
   if (!layer) {
     layer = document.createElement('dialog');
     layer.className = 'ffsm-layer';
+    layer.addEventListener('close', () => layerClosedListeners.forEach(listener => listener()));
     element.replaceWith(layer);
     layer.appendChild(element);
   }

@@ -127,6 +127,191 @@ export function isKnownOrdinaryArrayPath(path) {
     return false;
 }
 
+// ---- bundled from dist/src/shared/domain/equipment-rules.js ----
+export const EQUIPMENT_RECONCILIATION_VERSION = 'equipment-derived-v1';
+export const EQUIP_STAT_MAP = {
+    StrBonus: 'Strength',
+    AgiBonus: 'Agility',
+    IntBonus: 'Intelligence',
+    ConBonus: 'Constitution',
+    WisBonus: 'Wisdom',
+    ChaBonus: 'Charisma',
+};
+export const SLOT_LIMITS = {
+    Hand: 2,
+    Body: 1,
+    Finger: 2,
+    Wrist: 2,
+    Ankle: 2,
+    Neck: 1,
+    Misc: 10,
+};
+export const ACCESSORY_SLOTS = new Set(['Finger', 'Wrist', 'Ankle', 'Neck']);
+export function numericValue(owner, key, fallback = 0) {
+    const n = Number(tupleValue(owner[key]));
+    return Number.isFinite(n) ? n : fallback;
+}
+export function setNumeric(owner, key, value) {
+    const current = owner[key];
+    if (Array.isArray(current) && current.length >= 2 && typeof current[1] === 'string')
+        current[0] = value;
+    else
+        owner[key] = value;
+}
+export function applyEquipmentItemStatDelta(owner, item, direction) {
+    for (const [itemKey, statKey] of Object.entries(EQUIP_STAT_MAP)) {
+        if (item[itemKey] === undefined)
+            continue;
+        const bonus = Number(item[itemKey]) || 0;
+        if (!bonus)
+            continue;
+        setNumeric(owner, statKey, numericValue(owner, statKey, 0) + direction * bonus);
+    }
+}
+function aggregateEquipmentStatBonuses(equipmentValue) {
+    const totals = {};
+    for (const itemKey of Object.keys(EQUIP_STAT_MAP))
+        totals[itemKey] = 0;
+    for (const raw of Object.values(asRecord(equipmentValue))) {
+        if (!isRecord(raw))
+            continue;
+        for (const itemKey of Object.keys(EQUIP_STAT_MAP)) {
+            const n = Number(raw[itemKey] ?? 0);
+            if (Number.isFinite(n))
+                totals[itemKey] += n;
+        }
+    }
+    return totals;
+}
+/**
+ * The stored core attributes include active equipment stat bonuses in the
+ * current FFMVU schema. When model JSONPatch changes Equipment, apply only the
+ * aggregate equipment delta to the already-written post-model attributes.
+ * This preserves independent model changes to the same core stat while keeping
+ * equipment effects identical to typed GUI equip/unequip behavior.
+ */
+export function applyEquipmentAggregateStatDelta(owner, beforeEquipment, afterEquipment) {
+    const before = aggregateEquipmentStatBonuses(beforeEquipment);
+    const after = aggregateEquipmentStatBonuses(afterEquipment);
+    for (const [itemKey, statKey] of Object.entries(EQUIP_STAT_MAP)) {
+        const delta = (after[itemKey] ?? 0) - (before[itemKey] ?? 0);
+        if (delta)
+            setNumeric(owner, statKey, numericValue(owner, statKey, 0) + delta);
+    }
+}
+/**
+ * Validate the same runtime slot/cap model used by the typed GUI path. Direct
+ * model JSONPatch has no unambiguous custody/source semantics for an automatic
+ * displacement, so over-cap model equipment is rejected atomically instead of
+ * inventing an inventory transfer.
+ */
+export function assertEquipmentCapacity(owner) {
+    const equipment = asRecord(owner.Equipment);
+    let accessoryCount = 0;
+    const ordinaryCounts = new Map();
+    for (const [key, raw] of Object.entries(equipment)) {
+        if (!isRecord(raw))
+            throw new Error('EQUIPMENT_RECONCILIATION_INVALID_ITEM: ' + key);
+        const slot = text(raw.Slot || raw.slot).trim();
+        if (!slot || SLOT_LIMITS[slot] === undefined)
+            throw new Error('EQUIPMENT_RECONCILIATION_INVALID_SLOT: ' + (slot || '<empty>'));
+        if (ACCESSORY_SLOTS.has(slot))
+            accessoryCount += 1;
+        else
+            ordinaryCounts.set(slot, (ordinaryCounts.get(slot) ?? 0) + 1);
+    }
+    if (accessoryCount > 3)
+        throw new Error('EQUIPMENT_RECONCILIATION_ACCESSORY_LIMIT');
+    for (const [slot, count] of ordinaryCounts) {
+        if (count > SLOT_LIMITS[slot])
+            throw new Error('EQUIPMENT_RECONCILIATION_SLOT_LIMIT: ' + slot);
+    }
+}
+export const DERIVED_STATS = ['Hp_max', 'Mp_max', 'Sta_max', 'Physical_attack', 'Physical_defense', 'Magic_attack', 'Magic_defense', 'Magic_assist'];
+/** What the worn equipment adds directly to each derived stat. */
+export function equipmentDerivedBonus(owner) {
+    const bonus = { Hp_max: 0, Mp_max: 0, Sta_max: 0, Physical_attack: 0, Physical_defense: 0, Magic_attack: 0, Magic_defense: 0, Magic_assist: 0 };
+    for (const raw of Object.values(asRecord(owner.Equipment))) {
+        if (!isRecord(raw))
+            continue;
+        bonus.Hp_max += Number(raw.MaxHPBonus || 0);
+        bonus.Mp_max += Number(raw.MaxMPBonus || 0);
+        bonus.Physical_attack += Number(raw.WeaponDamage || 0);
+        bonus.Magic_attack += Number(raw.WeaponMagDamage || 0);
+        bonus.Physical_defense += Number(raw.ArmorPDefBonus || 0);
+        bonus.Magic_defense += Number(raw.ArmorMDefBonus || 0);
+    }
+    return bonus;
+}
+/** Derived stats by the rules alone: level, attributes and worn equipment. */
+export function derivedStats(owner) {
+    const level = numericValue(owner, 'Level', 1);
+    const con = numericValue(owner, 'Constitution', 0);
+    const str = numericValue(owner, 'Strength', 0);
+    const agi = numericValue(owner, 'Agility', 0);
+    const intel = numericValue(owner, 'Intelligence', 0);
+    const wis = numericValue(owner, 'Wisdom', 0);
+    const worn = equipmentDerivedBonus(owner);
+    return {
+        Hp_max: Math.floor(20 + con * 3 + level * 6) + worn.Hp_max,
+        Mp_max: Math.floor((50 + intel * 4 + wis * 2 + level * 5) / 3) + worn.Mp_max,
+        Sta_max: Math.floor(50 + con * 3 + agi * 2 + Math.floor(level * 5 / 3)),
+        Physical_attack: Math.floor(str * 2 + level * 2) + worn.Physical_attack,
+        Physical_defense: Math.floor(con / 2 + level * 3) + worn.Physical_defense,
+        Magic_attack: Math.floor(intel * 2 + level * 2) + worn.Magic_attack,
+        Magic_defense: Math.floor(wis / 2 + level * 3) + worn.Magic_defense,
+        Magic_assist: Math.floor(wis * 1.5 + intel * 0.5 + level * 1.5),
+    };
+}
+export const CORE_POINT_ATTRIBUTES = ['Strength', 'Agility', 'Constitution', 'Intelligence', 'Wisdom'];
+/**
+ * One free core point becomes +1 to an attribute. Derived values move by the
+ * difference the point makes, so whatever else they hold (a buff) stays.
+ */
+export function spendCorePoint(owner, attribute) {
+    const free = numericValue(owner, 'Core-points', 0);
+    if (free < 1)
+        throw new Error('GUI_NO_CORE_POINTS');
+    const before = derivedStats(owner);
+    setNumeric(owner, 'Core-points', free - 1);
+    setNumeric(owner, attribute, numericValue(owner, attribute, 0) + 1);
+    const after = derivedStats(owner);
+    for (const stat of DERIVED_STATS) {
+        const gain = after[stat] - before[stat];
+        if (!gain)
+            continue;
+        setNumeric(owner, stat, numericValue(owner, stat, before[stat]) + gain);
+        const current = { Hp_max: 'Hp_curr', Mp_max: 'Mp_curr', Sta_max: 'Sta_curr' }[stat];
+        if (current)
+            setNumeric(owner, current, numericValue(owner, current, 0) + gain);
+    }
+}
+/**
+ * Canonical current derived-stat formula owner. This runs only while preparing
+ * a new explicit transaction; historical replay never calls it.
+ */
+export function recalculateEquipmentDerivedStats(owner) {
+    const oldMaxHp = numericValue(owner, 'Hp_max', 0);
+    const oldMaxMp = numericValue(owner, 'Mp_max', 0);
+    const oldMaxSta = numericValue(owner, 'Sta_max', 0);
+    const next = derivedStats(owner);
+    const { Hp_max: hpMax, Mp_max: mpMax, Sta_max: staMax } = next;
+    for (const stat of DERIVED_STATS)
+        setNumeric(owner, stat, next[stat]);
+    if (oldMaxHp > 0)
+        setNumeric(owner, 'Hp_curr', Math.max(0, numericValue(owner, 'Hp_curr', 0) + (hpMax - oldMaxHp)));
+    if (oldMaxMp > 0)
+        setNumeric(owner, 'Mp_curr', Math.max(0, numericValue(owner, 'Mp_curr', 0) + (mpMax - oldMaxMp)));
+    if (oldMaxSta > 0)
+        setNumeric(owner, 'Sta_curr', Math.max(0, numericValue(owner, 'Sta_curr', 0) + (staMax - oldMaxSta)));
+    if (numericValue(owner, 'Hp_curr', 0) > hpMax)
+        setNumeric(owner, 'Hp_curr', hpMax);
+    if (numericValue(owner, 'Mp_curr', 0) > mpMax)
+        setNumeric(owner, 'Mp_curr', mpMax);
+    if (numericValue(owner, 'Sta_curr', 0) > staMax)
+        setNumeric(owner, 'Sta_curr', staMax);
+}
+
 // ---- bundled from dist/src/lumi/statusmenu-model.js ----
 export function statusTupleValue(value) {
     return tupleValue(value);
@@ -282,11 +467,22 @@ export function layerOf(element) {
     const parent = element.parentElement;
     return parent instanceof HTMLDialogElement && parent.classList.contains('ffsm-layer') ? parent : null;
 }
+const layerClosedListeners = new Set();
+/** Runs after any overlay closes; returns the unsubscribe function. */
+export function onLayerClosed(listener) {
+    layerClosedListeners.add(listener);
+    return () => { layerClosedListeners.delete(listener); };
+}
+/** True while the player has an overlay of this menu open. */
+export function layerIsOpen(root) {
+    return Boolean(root?.querySelector('dialog.ffsm-layer[open]'));
+}
 export function openLayer(element, onCancel) {
     let layer = layerOf(element);
     if (!layer) {
         layer = document.createElement('dialog');
         layer.className = 'ffsm-layer';
+        layer.addEventListener('close', () => layerClosedListeners.forEach(listener => listener()));
         element.replaceWith(layer);
         layer.appendChild(element);
     }
@@ -1064,7 +1260,7 @@ export const OVERVIEW_CSS = `
     .ov-quest-list { grid-auto-flow:row; grid-auto-columns:auto; }
   }
 `;
-function ovEl(tag, className = '', text) {
+export function ovEl(tag, className = '', text) {
     const element = document.createElement(tag);
     if (className)
         element.className = className;
@@ -1072,7 +1268,7 @@ function ovEl(tag, className = '', text) {
         element.textContent = text;
     return element;
 }
-function ovGet(root, path) {
+export function ovGet(root, path) {
     let value = root;
     for (const part of path.split('.').filter(Boolean)) {
         if (!isRecord(value))
@@ -1081,28 +1277,28 @@ function ovGet(root, path) {
     }
     return tupleValue(value);
 }
-function ovNum(root, path) {
+export function ovNum(root, path) {
     const raw = ovGet(root, path);
     if (raw === null || raw === undefined || raw === '' || typeof raw === 'object')
         return null;
     const value = Number(raw);
     return Number.isFinite(value) ? value : null;
 }
-function ovStr(root, path) {
+export function ovStr(root, path) {
     const value = statusText(ovGet(root, path), '').trim();
     return value === '???' ? '' : value;
 }
-function ovShown(value) {
+export function ovShown(value) {
     if (value === null)
         return '—';
     return String(Number.isInteger(value) ? value : Math.round(value * 10) / 10);
 }
-function ovPct(current, maximum) {
+export function ovPct(current, maximum) {
     if (current === null || maximum === null || maximum <= 0)
         return 0;
     return Math.max(0, Math.min(100, current / maximum * 100));
 }
-function ovNeedPct(value) {
+export function ovNeedPct(value) {
     return value === null ? 0 : Math.max(0, Math.min(100, value * 10));
 }
 const OV_NEED_WORDS = {
@@ -1133,7 +1329,7 @@ function ovReserveBand(current, capacity) {
         return 'мало';
     return 'пусто';
 }
-function ovFillAttrs(element, key, mode, pct) {
+export function ovFillAttrs(element, key, mode, pct) {
     element.setAttribute('data-ov-key', key);
     element.setAttribute('data-ov-mode', mode);
     element.setAttribute('data-ov-pct', String(pct));
@@ -1153,7 +1349,7 @@ function ovApplyFill(element, pct) {
         element.style.width = clamped + '%';
     }
 }
-function ovDefs() {
+export function ovDefs() {
     const holder = ovEl('div', 'ov-defs');
     holder.setAttribute('aria-hidden', 'true');
     let defs = '';
@@ -1165,7 +1361,7 @@ function ovDefs() {
     holder.innerHTML = '<svg xmlns="' + OV_SVG_NS + '" width="0" height="0" focusable="false"><defs>' + defs + '</defs></svg>';
     return holder;
 }
-function ovVessel(kind, key, pct, mini = false) {
+export function ovVessel(kind, key, pct, mini = false) {
     const shape = OV_SHAPES[kind];
     const holder = ovEl('span');
     holder.style.display = 'contents';
@@ -1360,7 +1556,7 @@ function ovFace(name, src, hooks) {
     }
     return face;
 }
-function ovBar(label, cls, key, current, maximum) {
+export function ovBar(label, cls, key, current, maximum) {
     const row = ovEl('div', 'ov-bar');
     const track = ovEl('div', 'ov-bar-track');
     const fill = ovEl('div', 'ov-bar-fill ' + cls);
@@ -1404,8 +1600,8 @@ function ovFamiliars(state, npcs, hooks) {
     for (const { id, member } of entries) {
         const name = familiarDisplayName(member, id);
         const row = ovEl('div', 'ov-fam');
-        row.title = 'Открыть вкладку Familiars';
-        row.addEventListener('click', () => hooks.openFamiliars());
+        row.title = 'Открыть на вкладке Familiars';
+        row.addEventListener('click', () => hooks.openFamiliar(id));
         const who = ovEl('div', 'ov-who');
         const text = ovEl('div', 'ov-who-text');
         text.appendChild(ovEl('div', 'ov-who-name ov-ellip', name));
@@ -1560,18 +1756,9 @@ function ovQuests(state, hooks) {
     card.appendChild(list);
     return card;
 }
-/** Replaces the Overview tab's content. Call before image binding. */
-export function renderOverview(tab, state, hooks) {
-    const npcs = ovSceneNpcs(state);
-    const hasFamiliars = Object.values(asRecord(state.Familiar)).some(isRecord);
-    const grid = ovEl('div', 'ov-grid');
-    const left = ovEl('div', 'ov-col');
-    left.append(ovHero(state, hooks), ovKit(state));
-    const center = ovEl('div', 'ov-col ov-center');
-    center.append(ovScene(state, npcs, hasFamiliars), ovFamiliars(state, npcs, hooks));
-    grid.append(ovWorld(state), left, center, ovPhysiology(state, hooks), ovQuests(state, hooks));
-    tab.replaceChildren(ovDefs(), grid);
-    const fills = Array.from(tab.querySelectorAll('[data-ov-key]'));
+/** Move every marked fill from where it was on the previous render to its new level. */
+export function ovAnimateFills(root) {
+    const fills = Array.from(root.querySelectorAll('[data-ov-key]'));
     for (const fill of fills)
         ovApplyFill(fill, ovLastFill.get(fill.getAttribute('data-ov-key') || '') ?? 0);
     const settle = () => {
@@ -1587,34 +1774,1077 @@ export function renderOverview(tab, state, hooks) {
     else
         settle();
 }
+/** Replaces the Overview tab's content. Call before image binding; `ovDefs()` must be in the same root. */
+export function renderOverview(tab, state, hooks) {
+    const npcs = ovSceneNpcs(state);
+    const hasFamiliars = Object.values(asRecord(state.Familiar)).some(isRecord);
+    const grid = ovEl('div', 'ov-grid');
+    const left = ovEl('div', 'ov-col');
+    left.append(ovHero(state, hooks), ovKit(state));
+    const center = ovEl('div', 'ov-col ov-center');
+    center.append(ovScene(state, npcs, hasFamiliars), ovFamiliars(state, npcs, hooks));
+    grid.append(ovWorld(state), left, center, ovPhysiology(state, hooks), ovQuests(state, hooks));
+    tab.replaceChildren(grid);
+    ovAnimateFills(tab);
+}
+
+// ---- bundled from dist/src/lumi/statusmenu-tabkit.js ----
+export const TABKIT_CSS = `
+  .tk-tab.active { display:flex!important; flex-direction:column; }
+  .tk-fill { flex:1 1 0; min-height:700px; display:grid; gap:8px; color:var(--text-primary); font-size:15px; line-height:1.35; }
+  .tk-card { display:flex; flex-direction:column; gap:8px; }
+  .tk-grow { flex:1 1 0; min-height:0; }
+  .tk-scroll { flex:1 1 0; min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
+  .tk-none { color:#90a4ae; font-size:14px; }
+  .tk-entry { position:relative; min-width:0; padding:6px 0 5px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
+  .tk-entry:hover { background:rgba(0,229,255,.04); }
+  .tk-entry.tk-plain { cursor:default; }
+  .tk-entry.tk-plain:hover { background:transparent; }
+  .tk-entry-top { display:flex; align-items:baseline; gap:8px; min-width:0; }
+  .tk-entry-name { flex:1; min-width:0; color:#f3fbff; font-weight:700; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .tk-entry-meta { flex:none; color:var(--text-secondary); font-size:13px; white-space:nowrap; }
+  .tk-desc { color:#cfe8f0; font-size:14px; display:-webkit-box; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .tk-card > .ov-head > span:first-child { flex:none; white-space:nowrap; }
+  .tk-x { flex:none; align-self:center; padding:0 6px; border:1px solid rgba(255,100,100,.5); border-radius:4px; background:#3a1d2b; color:#ff6b6b; font:inherit; font-size:13px; line-height:16px; cursor:pointer; opacity:0; transition:opacity .15s; }
+  .tk-entry .tk-x { position:absolute; top:7px; right:0; }
+  .tk-entry:hover .tk-x, .tk-x:focus-visible { opacity:1; }
+  .tk-x:disabled { display:none; }
+  .tk-btn { flex:none; padding:2px 10px; border:1px solid rgba(0,229,255,.4); border-radius:5px; background:rgba(0,229,255,.08); color:#b3ecff; font:inherit; font-size:13px; line-height:1.4; white-space:nowrap; cursor:pointer; }
+  .tk-btn:hover { border-color:var(--accent-primary); background:rgba(0,229,255,.2); color:#f3fbff; }
+  .tk-btn:disabled { opacity:.4; cursor:not-allowed; }
+  .tk-owners { flex:none; display:flex; align-items:center; gap:8px; min-width:0; padding:7px 12px; }
+  .tk-owner-list { flex:1; display:flex; gap:8px; min-width:0; overflow-x:auto; scrollbar-width:none; }
+  .tk-owner { flex:none; padding:2px 13px; border:1px solid rgba(0,229,255,.35); border-radius:14px; background:rgba(0,229,255,.05); color:var(--text-primary); font:inherit; font-size:14.5px; white-space:nowrap; cursor:pointer; }
+  .tk-owner:hover { border-color:var(--accent-primary); }
+  .tk-owner.active { border-color:var(--accent-primary); background:rgba(0,229,255,.22); color:#f3fbff; font-weight:700; cursor:default; }
+  .tk-owner.away { color:#9fb8c2; }
+  .tk-tag { flex:none; padding:0 6px; border:1px solid var(--border-color); border-radius:4px; color:var(--text-secondary); font-size:12.5px; white-space:nowrap; }
+  .tk-tag.tk-warn { border-color:rgba(255,213,79,.6); color:#ffe082; }
+  .tk-mono { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+`;
+export function tkHead(title, note = '') {
+    const head = ovEl('div', 'ov-head');
+    head.style.marginBottom = '0';
+    head.appendChild(ovEl('span', '', title));
+    if (note) {
+        const element = ovEl('span', 'ov-head-note', note);
+        element.title = note;
+        head.appendChild(element);
+    }
+    return head;
+}
+export function tkCard(className = '', ...children) {
+    const card = ovEl('section', 'ov-card tk-card' + (className ? ' ' + className : ''));
+    for (const child of children)
+        if (child)
+            card.appendChild(child);
+    return card;
+}
+export function tkButton(label, disabled, onClick) {
+    const button = ovEl('button', 'tk-btn', label);
+    button.type = 'button';
+    button.disabled = disabled;
+    button.addEventListener('click', event => { event.stopPropagation(); onClick(); });
+    return button;
+}
+export function tkEntry(entry, hooks) {
+    const item = ovEl('div', 'tk-entry' + (entry.value === undefined ? ' tk-plain' : ''));
+    const top = ovEl('div', 'tk-entry-top');
+    const name = ovEl('span', 'tk-entry-name', entry.name);
+    name.title = entry.name;
+    top.appendChild(name);
+    if (entry.meta)
+        top.appendChild(ovEl('span', 'tk-entry-meta', entry.meta));
+    if (entry.path) {
+        const path = entry.path;
+        const remove = ovEl('button', 'tk-x', '×');
+        remove.type = 'button';
+        remove.title = 'Удалить';
+        remove.disabled = hooks.mutationDisabled;
+        remove.addEventListener('click', event => { event.stopPropagation(); hooks.remove(entry.name, path); });
+        top.appendChild(remove);
+    }
+    item.appendChild(top);
+    if (entry.desc)
+        item.appendChild(ovEl('div', 'tk-desc', entry.desc));
+    if (entry.value !== undefined)
+        item.addEventListener('click', () => hooks.detail(entry.name, entry.value, entry.path));
+    return item;
+}
+/** Records of one collection, without service keys. */
+export function tkRecords(value) {
+    return Object.entries(asRecord(value))
+        .filter(([key]) => !key.startsWith('$') && key !== 'template')
+        .map(([key, raw]) => [key, isRecord(raw) ? raw : { Desc: statusText(raw, '') }]);
+}
+export function tkTitle(key, item) {
+    return statusText(item.Name ?? item.name ?? item.DisplayName ?? item.Title, '').trim() || key.replace(/_+/g, ' ').trim();
+}
+export function tkDesc(item) {
+    return statusText(item.Desc ?? item.desc ?? item.Description ?? item.description, '').trim();
+}
+/** Condition-like entries that still matter. */
+export function tkActive(value) {
+    return tkRecords(value).filter(([, item]) => statusText(item.Status, 'active') !== 'resolved');
+}
+const TK_SEVERITY = { low: 'слабо', moderate: 'заметно', high: 'сильно' };
+export function tkSeverity(item) {
+    const value = statusText(item.Severity, '');
+    return TK_SEVERITY[value] ?? value;
+}
+export function tkOwnerBar(hooks, right) {
+    const bar = ovEl('section', 'ov-card tk-owners');
+    const list = ovEl('div', 'tk-owner-list');
+    for (const owner of statusOwners(hooks.state)) {
+        const away = owner.ref.kind === 'familiar' && statusText(owner.record.Is_present, '') !== 'true';
+        const button = ovEl('button', 'tk-owner' + (owner.id === hooks.ownerId ? ' active' : '') + (away ? ' away' : ''), owner.label);
+        button.type = 'button';
+        if (away)
+            button.title = 'Сейчас не рядом';
+        button.addEventListener('click', () => { if (owner.id !== hooks.ownerId)
+            hooks.selectOwner(owner.id); });
+        list.appendChild(button);
+    }
+    bar.appendChild(list);
+    if (right)
+        bar.appendChild(right);
+    return bar;
+}
+/**
+ * Show as many lines of every description as fit without scrolling: full text
+ * first, then shorter. A `.tk-fit-col` column with room left then gets more.
+ * Re-runs when the tab opens or the panel is resized.
+ */
+export function tkFitLines(container, steps) {
+    const fit = () => {
+        if (!container.clientHeight)
+            return;
+        const columns = Array.from(container.querySelectorAll('.tk-fit-col'));
+        for (const column of columns)
+            column.style.removeProperty('--tk-lines');
+        const fits = () => container.scrollHeight <= container.clientHeight + 1;
+        const common = steps.find(lines => { container.style.setProperty('--tk-lines', String(lines)); return fits(); });
+        if (common === undefined)
+            return;
+        for (const column of columns) {
+            for (const lines of steps) {
+                if (lines <= common) {
+                    column.style.removeProperty('--tk-lines');
+                    break;
+                }
+                column.style.setProperty('--tk-lines', String(lines));
+                if (fits())
+                    break;
+            }
+        }
+    };
+    if (typeof ResizeObserver === 'function')
+        new ResizeObserver(fit).observe(container);
+    else
+        fit();
+}
+
+// ---- bundled from dist/src/lumi/statusmenu-attributes.js ----
+/**
+ * Attributes tab, layout A: numbers on the left, what the character can do and
+ * what acts on them on the right. Belongings live on the Items tab.
+ */
+export const ATTRIBUTES_CSS = `
+  .at-grid { grid-template-columns:440px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+  .at-level { flex:none; flex-direction:row; align-items:center; gap:14px; padding:9px 12px; white-space:nowrap; }
+  .at-level b { color:#f3fbff; font-size:18px; }
+  .at-exp { flex:1; height:9px; overflow:hidden; border-radius:5px; background:rgba(0,0,0,.5); }
+  .at-exp div { width:0; height:100%; border-radius:5px; background:linear-gradient(90deg,#00b8d4,#00e5ff); transition:width .9s cubic-bezier(.22,.8,.3,1); }
+  .at-core.at-free, .at-core.at-free b { color:#ffd700; }
+  .at-tiles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:7px; }
+  .at-tile { min-width:0; padding:5px 10px 6px; border:1px solid rgba(0,229,255,.18); border-radius:6px; background:rgba(0,0,0,.18); }
+  .at-tile-top { display:flex; align-items:center; gap:8px; }
+  .at-tile-top span { flex:1; color:var(--text-secondary); font-size:13px; font-weight:700; letter-spacing:.06em; }
+  .at-tile-top b { color:#f3fbff; font-size:22px; line-height:1.15; }
+  .at-tile small { color:#9fc4d0; font-size:12.5px; }
+  .at-plus { width:22px; height:22px; padding:0; display:grid; place-items:center; border-color:rgba(255,215,0,.6); background:rgba(255,215,0,.12); color:#ffd700; font-size:17px; line-height:1; }
+  .at-plus:hover { border-color:#ffd700; background:rgba(255,215,0,.28); color:#fff; }
+  .at-combat { flex:1 1 0; min-height:0; display:flex; flex-direction:column; }
+  .at-row { flex:1 1 0; min-height:40px; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:12px; border-top:1px dashed rgba(255,255,255,.12); }
+  .at-row:first-child { border-top:0; }
+  .at-row-name b { color:#f3fbff; letter-spacing:.03em; }
+  .at-row-name span { color:var(--text-secondary); }
+  .at-why { color:#9fc4d0; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .at-why i { color:#e0f7fa; font-style:normal; }
+  .at-total { color:#f3fbff; font-size:22px; font-weight:700; }
+  .at-top { flex:0 1 auto; min-height:0; max-height:46%; display:flex; gap:8px; }
+  .at-top > .ov-card { flex:1 1 0; }
+  .at-top > .at-skills.at-many { flex-grow:2; }
+  .at-two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 20px; align-content:start; }
+  .at-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; }
+  .at-columns .tk-entry { padding-bottom:9px; }
+  .at-group { flex:none; display:flex; align-items:baseline; gap:10px; min-width:0; }
+  .at-group b { flex:none; color:#f3fbff; font-size:16px; }
+  @container (max-width:950px) {
+    .at-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
+    .at-columns { grid-template-columns:minmax(0,1fr); }
+  }
+`;
+const AT_ATTRIBUTES = [
+    ['STR', 'Strength', 'сила'], ['AGI', 'Agility', 'ловкость'], ['CON', 'Constitution', 'телосложение'],
+    ['INT', 'Intelligence', 'интеллект'], ['WIS', 'Wisdom', 'мудрость'], ['CHA', 'Charisma', 'харизма'],
+];
+function atLevel(main) {
+    const card = tkCard('at-level');
+    const exp = ovNum(main, 'Exp');
+    const core = ovNum(main, 'Core-points') ?? 0;
+    const track = ovEl('div', 'at-exp');
+    const fill = ovEl('div');
+    ovFillAttrs(fill, 'exp', 'w', ovPct(exp, 1000));
+    track.appendChild(fill);
+    const coreBox = ovEl('span', 'at-core' + (core > 0 ? ' at-free' : ''), 'CORE ');
+    coreBox.title = 'Свободные очки атрибутов';
+    coreBox.appendChild(ovEl('b', '', ovShown(core)));
+    card.append(ovEl('b', '', 'LVL ' + ovShown(ovNum(main, 'Level'))), track, ovEl('span', 'ov-muted', 'EXP ' + ovShown(exp) + ' / 1000'), ovEl('span', 'ov-sep'), coreBox);
+    return card;
+}
+function atAttributes(main, hooks) {
+    const core = ovNum(main, 'Core-points') ?? 0;
+    const tiles = ovEl('div', 'at-tiles');
+    for (const [label, field, word] of AT_ATTRIBUTES) {
+        const tile = ovEl('div', 'at-tile');
+        const top = ovEl('div', 'at-tile-top');
+        top.append(ovEl('span', '', label), ovEl('b', '', ovShown(ovNum(main, field))));
+        if (core >= 1 && CORE_POINT_ATTRIBUTES.includes(field)) {
+            const plus = tkButton('+', hooks.mutationDisabled, () => hooks.intent({ type: 'attribute.spend', owner: { kind: 'player' }, attribute: field }));
+            plus.classList.add('at-plus');
+            plus.title = 'Потратить одно свободное очко: ' + label + ' +1';
+            top.appendChild(plus);
+        }
+        tile.append(top, ovEl('small', '', word));
+        tiles.appendChild(tile);
+    }
+    const card = tkCard('', tkHead('Атрибуты', core > 0 ? 'свободных очков: ' + ovShown(core) : ''), tiles);
+    card.style.flex = 'none';
+    return card;
+}
+const atHalf = (value) => String(value).replace('.', ',');
+/** Every derived stat with the parts it is made of, by the same formulas the engine uses. */
+function atCombat(main) {
+    const n = (field) => ovNum(main, field) ?? 0;
+    const level = n('Level'), str = n('Strength'), agi = n('Agility'), con = n('Constitution'), int = n('Intelligence'), wis = n('Wisdom');
+    const rules = derivedStats(main);
+    const worn = equipmentDerivedBonus(main);
+    const rows = [
+        { stat: 'Hp_max', label: 'HP', word: 'здоровье', parts: [[20, 'база'], [con * 3, 'CON×3'], [level * 6, 'LVL×6']] },
+        { stat: 'Mp_max', label: 'MP', word: 'мана', parts: [[50, 'база'], [int * 4, 'INT×4'], [wis * 2, 'WIS×2'], [level * 5, 'LVL×5']], third: true },
+        { stat: 'Sta_max', label: 'ST', word: 'выносливость', parts: [[50, 'база'], [con * 3, 'CON×3'], [agi * 2, 'AGI×2'], [Math.floor(level * 5 / 3), 'LVL×5÷3']] },
+        { stat: 'Physical_attack', label: 'P.ATK', word: 'физ. атака', parts: [[str * 2, 'STR×2'], [level * 2, 'LVL×2']], gear: 'оружие' },
+        { stat: 'Physical_defense', label: 'P.DEF', word: 'физ. защита', parts: [[con / 2, 'CON÷2'], [level * 3, 'LVL×3']], gear: 'броня' },
+        { stat: 'Magic_attack', label: 'M.ATK', word: 'маг. атака', parts: [[int * 2, 'INT×2'], [level * 2, 'LVL×2']], gear: 'оружие' },
+        { stat: 'Magic_defense', label: 'M.DEF', word: 'маг. защита', parts: [[wis / 2, 'WIS÷2'], [level * 3, 'LVL×3']], gear: 'броня' },
+        { stat: 'Magic_assist', label: 'M.AST', word: 'маг. поддержка', parts: [[wis * 1.5, 'WIS×1,5'], [int / 2, 'INT÷2'], [level * 1.5, 'LVL×1,5']] },
+    ];
+    const list = ovEl('div', 'at-combat');
+    for (const row of rows) {
+        const stored = ovNum(main, row.stat);
+        const why = ovEl('div', 'at-why');
+        const add = (value, name) => {
+            if (why.childNodes.length)
+                why.append(value < 0 ? ' − ' : ' + ');
+            why.append(ovEl('i', '', atHalf(why.childNodes.length ? Math.abs(value) : value)), ' ' + name);
+        };
+        for (const [value, name] of row.parts)
+            add(value, name);
+        if (row.third) {
+            why.prepend('(');
+            why.append(') ÷ 3');
+        }
+        if (worn[row.stat])
+            add(worn[row.stat], row.gear ?? 'вещи');
+        // Anything the formula does not know about: a buff, or a hand edit.
+        const rest = stored === null ? 0 : stored - rules[row.stat];
+        if (rest)
+            add(rest, 'ещё');
+        why.title = why.textContent ?? '';
+        const name = ovEl('div', 'at-row-name');
+        name.append(ovEl('b', '', row.label), ovEl('span', '', ' ' + row.word));
+        const left = ovEl('div');
+        left.style.minWidth = '0';
+        left.append(name, why);
+        const line = ovEl('div', 'at-row');
+        line.append(left, ovEl('span', 'at-total', ovShown(stored)));
+        list.appendChild(line);
+    }
+    return tkCard('tk-grow', tkHead('Боевые', 'из чего складывается'), list);
+}
+function atList(title, className, entries, emptyText, hooks) {
+    if (!entries.length)
+        return tkCard(className, tkHead(title + ' · 0', emptyText));
+    const list = ovEl('div', 'tk-scroll' + (entries.length > 2 && className.includes('at-skills') ? ' at-two' : ''));
+    list.style.flex = '0 1 auto';
+    list.dataset.scrollKey = 'at:' + title;
+    list.style.setProperty('--tk-lines', '2');
+    for (const entry of entries)
+        list.appendChild(tkEntry(entry, hooks));
+    return tkCard(className + (entries.length > 2 ? ' at-many' : ''), tkHead(title + ' · ' + entries.length), list);
+}
+/** Buffs whose keys start with the same word ("Отвар_…") read as one group. */
+function atBuffGroups(buffs) {
+    const byPrefix = new Map();
+    for (const entry of buffs) {
+        const prefix = entry[0].includes('_') ? entry[0].split('_')[0] : '';
+        const group = prefix && buffs.filter(([key]) => key.startsWith(prefix + '_')).length > 1 ? prefix : '';
+        byPrefix.set(group, [...(byPrefix.get(group) ?? []), entry]);
+    }
+    return [...byPrefix.entries()].map(([name, items]) => {
+        const first = name ? new Set(items.map(([, item]) => (/^[^.]*\.\s+/.exec(tkDesc(item)) ?? [''])[0])) : new Set();
+        const shared = first.size === 1 ? [...first][0] : '';
+        return {
+            name,
+            shared: shared.trim(),
+            entries: items.map(([key, item]) => {
+                const own = statusText(item.Name, '').trim() || key.slice(name ? name.length + 1 : 0).replace(/_+/g, ' ').trim();
+                return { name: own.slice(0, 1).toUpperCase() + own.slice(1), desc: tkDesc(item).slice(shared.length), value: item, path: ['Mainchar', 'Buffs', key] };
+            }),
+        };
+    });
+}
+function atEffects(main, hooks) {
+    const loose = [
+        ...tkActive(main.Conditions).map(([key, item]) => ({ name: statusText(item.State, key), desc: statusText(item.Cause, ''), meta: ['состояние', tkSeverity(item)].filter(Boolean).join(' · '), value: item, path: ['Mainchar', 'Conditions', key] })),
+        ...tkRecords(main.Ailments).map(([key, item]) => ({ name: tkTitle(key, item), desc: tkDesc(item), meta: 'недуг', value: item, path: ['Mainchar', 'Ailments', key] })),
+    ];
+    const groups = atBuffGroups(tkRecords(main.Buffs));
+    const total = loose.length + groups.reduce((sum, group) => sum + group.entries.length, 0);
+    if (!total)
+        return tkCard('', tkHead('Эффекты · 0', 'ни состояний, ни недугов, ни баффов'));
+    const body = ovEl('div', 'tk-scroll');
+    body.dataset.scrollKey = 'at:effects';
+    const block = (entries) => {
+        const columns = ovEl('div', entries.length > 1 ? 'at-columns' : '');
+        const half = Math.ceil(entries.length / 2);
+        for (const part of entries.length > 1 ? [entries.slice(0, half), entries.slice(half)] : [entries]) {
+            const column = ovEl('div', 'tk-fit-col');
+            for (const entry of part)
+                column.appendChild(tkEntry(entry, hooks));
+            columns.appendChild(column);
+        }
+        return columns;
+    };
+    const plain = groups.find(group => !group.name);
+    if (loose.length || plain)
+        body.appendChild(block([...loose, ...(plain?.entries ?? [])]));
+    for (const group of groups) {
+        if (!group.name)
+            continue;
+        const head = ovEl('div', 'at-group');
+        const shared = ovEl('span', 'ov-muted ov-ellip', group.shared);
+        shared.title = group.shared;
+        head.append(ovEl('b', '', group.name + ' ×' + group.entries.length), shared);
+        body.append(head, block(group.entries));
+    }
+    tkFitLines(body, [99, 8, 7, 6, 5, 4, 3, 2]);
+    return tkCard('tk-grow', tkHead('Эффекты · ' + total, 'клик — весь текст, правка, удаление'), body);
+}
+export function renderAttributesTab(tab, hooks) {
+    const main = hooks.state.Mainchar;
+    const left = ovEl('div', 'ov-col');
+    left.append(atLevel(main), atAttributes(main, hooks), atCombat(main));
+    const skills = tkRecords(main.Skills).map(([key, item]) => {
+        const tier = statusText(item.Tier, '').trim();
+        const cost = statusText(item.Cost, '').trim();
+        return { name: tkTitle(key, item), desc: tkDesc(item), meta: [tier && (/^\d+$/.test(tier) ? 'Tier ' + tier : tier), /^[—–-]*$/.test(cost) ? '' : cost].filter(Boolean).join(' · '), value: item, path: ['Mainchar', 'Skills', key] };
+    });
+    const talents = tkRecords(main.Talents).map(([key, item]) => ({ name: tkTitle(key, item), desc: tkDesc(item), value: item, path: ['Mainchar', 'Talents', key] }));
+    const top = ovEl('div', 'at-top');
+    top.append(atList('Навыки', 'at-skills', skills, 'навыков пока нет', hooks), atList('Таланты', '', talents, 'талантов пока нет', hooks));
+    const right = ovEl('div', 'ov-col');
+    right.append(top, atEffects(main, hooks));
+    const grid = ovEl('div', 'tk-fill at-grid');
+    grid.append(left, right);
+    tab.replaceChildren(grid);
+    ovAnimateFills(tab);
+}
+
+// ---- bundled from dist/src/lumi/statusmenu-items.js ----
+/**
+ * Items tab, layout A: worn equipment on the left, everything carried on the
+ * right, money in the owner bar. Clothes have their own tab.
+ */
+export const ITEMS_CSS = `
+  .it-grid { grid-template-columns:505px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+  .it-grid > .tk-owners { grid-column:1/-1; }
+  .it-grid { align-items:start; }
+  .it-grid > .tk-card { max-height:100%; }
+  .it-grid .tk-scroll { flex:0 1 auto; }
+  .it-money { flex:none; display:flex; align-items:baseline; gap:16px; color:var(--text-secondary); white-space:nowrap; }
+  .it-coin { cursor:pointer; }
+  .it-coin:hover { color:#fff; }
+  .it-money b { color:#ffd700; font-size:17px; }
+  .it-money .it-silver b { color:#e3eef2; }
+  .it-money .it-copper b { color:#e0a37a; }
+  .it-zone { padding-bottom:8px; }
+  .it-zone:last-child { padding-bottom:0; }
+  .it-gear { display:flex; flex-direction:column; gap:2px; min-width:0; padding:6px 0 4px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
+  .it-gear:hover { background:rgba(0,229,255,.04); }
+  .it-gear-top { display:flex; align-items:baseline; justify-content:space-between; gap:12px; }
+  .it-gear-top b:first-child { color:#f3fbff; font-size:15.5px; }
+  .it-bonus { flex:none; color:#69f0ae; font-size:14px; white-space:nowrap; }
+  .it-gear-line { display:flex; align-items:center; gap:8px; min-width:0; }
+  .it-tags { flex:1; color:#9fc4d0; font-size:13px; }
+  .it-looks { color:#9fc4d0; font-size:13.5px; }
+  .it-groups { columns:2; column-gap:24px; }
+  .it-group { break-inside:avoid; margin-bottom:14px; }
+  .it-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:8px; min-width:0; padding:6px 0 4px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
+  .it-row:hover { background:rgba(0,229,255,.04); }
+  .it-row:hover .tk-x { opacity:1; }
+  .it-row-name { display:flex; align-items:baseline; gap:8px; min-width:0; }
+  .it-row-name b { min-width:0; color:#f3fbff; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .it-row-acts { display:flex; align-items:center; gap:6px; }
+  .it-row .it-bonus { margin-right:6px; font-size:13.5px; }
+  .it-row-desc { color:#9fc4d0; font-size:13.5px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  @container (max-width:950px) {
+    .it-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
+  }
+`;
+const IT_ZONES = [['Hand', 'Рука', 2], ['Body', 'Тело', 1], ['Accessory', 'Аксессуары', 3], ['Misc', 'Прочее', 10]];
+const IT_BONUS = [
+    ['WeaponDamage', 'урон'], ['WeaponMagDamage', 'маг. урон'], ['ArmorPDefBonus', 'P.DEF'], ['ArmorMDefBonus', 'M.DEF'],
+    ['MaxHPBonus', 'HP'], ['MaxMPBonus', 'MP'], ['StrBonus', 'STR'], ['AgiBonus', 'AGI'], ['ConBonus', 'CON'],
+    ['IntBonus', 'INT'], ['WisBonus', 'WIS'], ['ChaBonus', 'CHA'],
+];
+function itBonus(item) {
+    return IT_BONUS
+        .map(([field, label]) => ({ label, value: Number(item[field]) || 0 }))
+        .filter(entry => entry.value)
+        .map(entry => entry.label + ' ' + (entry.value > 0 ? '+' : '−') + Math.abs(entry.value))
+        .join(' · ');
+}
+const IT_GROUPS = [
+    ['Оружие и броня', ['weapon', 'armor', 'accessory', 'equipment']],
+    ['Зелья', ['potion', 'consumable', 'medicine']],
+    ['Инструменты', ['tool', 'material']],
+    ['Еда', ['food', 'drink']],
+    ['Документы', ['document', 'book', 'letter', 'map']],
+];
+const itType = (item) => statusText(item.record.Type ?? item.record.type, '').trim().toLowerCase();
+/** Someone else's thing is kept as "Отмычки (Имя хозяина)". */
+function itForeignOwner(item) {
+    const inKey = /\(([^()]+)\)\s*$/.exec(item.key.replace(/_/g, ' '));
+    return inKey && !item.name.includes(inKey[0].trim()) ? inKey[1].trim() : '';
+}
+function itIsMoney(item) {
+    if (itForeignOwner(item))
+        return false;
+    return /^(currency|money|coins?|валюта|деньги|монеты?)$/.test(itType(item)) || (/монет|\bcoins?\b/i.test(item.name) && !item.equippable);
+}
+const itRoot = (owner) => owner.ref.kind === 'player' ? ['Mainchar'] : ['Familiar', owner.ref.id];
+function itMoney(items, hooks, base) {
+    const box = ovEl('div', 'it-money');
+    if (!items.length)
+        box.textContent = 'денег нет';
+    const kinds = [[/золот|gold/i, 'золотых', 'it-gold'], [/серебр|silver/i, 'серебра', 'it-silver'], [/медн|медь|copper/i, 'меди', 'it-copper']];
+    // Several stacks of one metal are one number.
+    const purses = new Map();
+    const kindOf = (item) => kinds.find(([pattern]) => pattern.test(item.name));
+    for (const [, label] of kinds)
+        purses.set(label, []);
+    for (const item of items) {
+        const label = kindOf(item)?.[1] ?? item.name;
+        purses.set(label, [...purses.get(label) ?? [], item]);
+    }
+    for (const [label, stacks] of purses) {
+        if (!stacks.length)
+            continue;
+        const coin = ovEl('span', kindOf(stacks[0])?.[2] ?? '');
+        coin.title = stacks.map(item => item.name).join('\n');
+        coin.append(ovEl('b', 'tk-mono', String(stacks.reduce((sum, item) => sum + Number(item.qty ?? 1), 0))), ' ' + label);
+        if (stacks.length === 1) {
+            const [item] = stacks;
+            coin.classList.add('it-coin');
+            coin.addEventListener('click', () => hooks.detail(item.name, item.record, [...base, item.key]));
+        }
+        box.appendChild(coin);
+    }
+    return box;
+}
+function itEquipment(items, hooks, owner) {
+    const zoneOf = (item) => {
+        const slot = statusText(item.record.Slot ?? item.record.slot, '').trim();
+        return ACCESSORY_SLOTS.has(slot) ? 'Accessory' : slot === 'Hand' || slot === 'Body' ? slot : 'Misc';
+    };
+    const free = IT_ZONES.filter(([zone]) => !items.some(item => zoneOf(item) === zone)).map(([, name, limit]) => name.toLowerCase() + (limit > 1 ? ' ' + limit : ''));
+    const head = tkHead('Экипировка · ' + items.length, free.length ? 'свободно: ' + free.join(', ') : '');
+    const body = ovEl('div', 'tk-scroll');
+    body.dataset.scrollKey = 'it:equipment:' + owner.id;
+    if (!items.length)
+        body.appendChild(ovEl('div', 'tk-none', 'Ничего не надето.'));
+    for (const [zone, name, limit] of IT_ZONES) {
+        const here = items.filter(item => zoneOf(item) === zone);
+        if (!here.length)
+            continue;
+        const box = ovEl('div', 'it-zone');
+        box.appendChild(ovEl('div', 'ov-cap', name + ' · ' + here.length + ' из ' + limit));
+        for (const item of here) {
+            const row = ovEl('div', 'it-gear');
+            const top = ovEl('div', 'it-gear-top');
+            top.append(ovEl('b', '', item.name), ovEl('b', 'it-bonus', itBonus(item.record)));
+            const line = ovEl('div', 'it-gear-line');
+            const level = statusText(item.record.Level, '').trim();
+            line.append(ovEl('span', 'it-tags ov-ellip', [statusText(item.record.Type, ''), statusText(item.record.Rarity, ''), level && 'ур. ' + level].filter(Boolean).join(' · ')), tkButton('Снять', hooks.mutationDisabled, () => hooks.intent({ type: 'equipment.unequip', owner: owner.ref, equipmentKey: item.key })));
+            row.append(top, line);
+            const desc = tkDesc(item.record);
+            if (desc)
+                row.appendChild(ovEl('div', 'tk-desc', desc));
+            const looks = statusText(item.record.Appearance, '').trim();
+            if (looks)
+                row.appendChild(ovEl('div', 'it-looks tk-desc', looks));
+            const effects = [item.record.Effects, item.record.SpecialAbility].map(value => statusText(value, '').trim()).filter(value => value && !/^(\{\}|\[\]|[—–-]+)$/.test(value)).join('; ');
+            if (effects)
+                row.appendChild(ovEl('div', 'tk-desc', 'Особое: ' + effects));
+            row.addEventListener('click', () => hooks.detail(item.name, item.record));
+            box.appendChild(row);
+        }
+        body.appendChild(box);
+    }
+    tkFitLines(body, [99, 4, 3, 2, 1]);
+    return tkCard('', head, body);
+}
+function itInventory(items, hooks, owner) {
+    if (!items.length)
+        return tkCard('', tkHead('Инвентарь · 0', 'пусто'));
+    const root = itRoot(owner);
+    const groups = ovEl('div', 'it-groups');
+    const known = new Set(IT_GROUPS.flatMap(([, types]) => types));
+    const sections = [
+        ...IT_GROUPS.map(([name, types]) => [name, items.filter(item => types.includes(itType(item)) || (types.includes('weapon') && item.equippable && !known.has(itType(item))))]),
+        ['Прочее', items.filter(item => !known.has(itType(item)) && !item.equippable)],
+    ];
+    for (const [name, here] of sections) {
+        if (!here.length)
+            continue;
+        const group = ovEl('div', 'it-group');
+        group.appendChild(ovEl('div', 'ov-cap', name));
+        for (const item of here) {
+            const row = ovEl('div', 'it-row');
+            const text = ovEl('div');
+            text.style.minWidth = '0';
+            const title = ovEl('div', 'it-row-name');
+            const label = ovEl('b', '', item.name);
+            label.title = item.name;
+            title.appendChild(label);
+            if ((item.qty ?? 1) !== 1)
+                title.appendChild(ovEl('span', 'tk-entry-meta', '×' + item.qty));
+            const foreign = itForeignOwner(item);
+            if (foreign)
+                title.appendChild(ovEl('span', 'tk-tag', 'чужое · ' + foreign));
+            text.appendChild(title);
+            const bonus = itBonus(item.record);
+            const desc = ovEl('div', 'it-row-desc');
+            if (bonus)
+                desc.appendChild(ovEl('span', 'it-bonus', bonus));
+            desc.append(tkDesc(item.record));
+            if (desc.childNodes.length)
+                text.appendChild(desc);
+            const acts = ovEl('div', 'it-row-acts');
+            const path = [...root, 'Inventory', item.key];
+            const remove = ovEl('button', 'tk-x', '×');
+            remove.type = 'button';
+            remove.title = 'Выбросить';
+            remove.disabled = hooks.mutationDisabled;
+            remove.addEventListener('click', event => { event.stopPropagation(); hooks.remove(item.name, path); });
+            acts.appendChild(remove);
+            if (item.equippable)
+                acts.appendChild(tkButton('Надеть', hooks.mutationDisabled, () => hooks.equip(owner.id, item.key)));
+            row.append(text, acts);
+            row.addEventListener('click', () => hooks.detail(item.name, item.record, path));
+            group.appendChild(row);
+        }
+        groups.appendChild(group);
+    }
+    const body = ovEl('div', 'tk-scroll');
+    body.dataset.scrollKey = 'it:inventory:' + owner.id;
+    body.appendChild(groups);
+    return tkCard('', tkHead('Инвентарь · ' + items.length, 'клик — всё о вещи, правка, выбросить'), body);
+}
+export function renderItemsTab(tab, hooks) {
+    const owner = statusOwnerById(hooks.state, hooks.ownerId);
+    const equipment = statusItems(owner.record.Equipment).filter(item => !item.key.startsWith('$'));
+    const carried = statusItems(owner.record.Inventory).filter(item => !item.key.startsWith('$'));
+    const money = carried.filter(itIsMoney);
+    const things = carried.filter(item => !money.includes(item));
+    const grid = ovEl('div', 'tk-fill it-grid');
+    grid.append(tkOwnerBar(hooks, itMoney(money, hooks, [...itRoot(owner), 'Inventory'])), itEquipment(equipment, hooks, owner), itInventory(things, hooks, owner));
+    tab.replaceChildren(grid);
+}
+
+// ---- bundled from dist/src/lumi/statusmenu-familiars.js ----
+/**
+ * Familiars tab, layout A1: a card for every familiar on top, one familiar on
+ * the whole screen below. Their clothes and belongings are on Wardrobe and
+ * Items, which follow the familiar picked here.
+ */
+export const FAMILIARS_CSS = `
+  .fm-grid { grid-template-columns:278px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
+  .fm-grid.fm-solo { grid-template-rows:minmax(0,1fr); }
+  .fm-pick { grid-column:1/-1; display:flex; gap:8px; min-width:0; overflow-x:auto; scrollbar-width:thin; }
+  .fm-card { flex:1 1 0; min-width:215px; display:flex; align-items:center; gap:11px; padding:7px 12px; border:1px solid var(--border-color); border-radius:8px; background:var(--background-card); color:var(--text-primary); font:inherit; text-align:left; cursor:pointer; }
+  .fm-card:hover { border-color:var(--accent-primary); }
+  .fm-card.active { border-color:var(--accent-primary); background:rgba(0,229,255,.2); cursor:default; }
+  .fm-card.away { opacity:.62; }
+  .fm-card.away.active { opacity:1; }
+  .fm-card .ov-face { width:40px; height:40px; }
+  .fm-card-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:3px; }
+  .fm-card-top { display:flex; align-items:center; gap:8px; min-width:0; }
+  .fm-card-top b { flex:1; color:#f3fbff; font-size:15.5px; }
+  .fm-card-where { color:var(--text-secondary); font-size:13px; line-height:1.2; }
+  .fm-side { min-height:0; }
+  .fm-portrait { flex:1 1 0; min-height:120px; position:relative; overflow:hidden; border:1px solid var(--border-color); border-radius:8px; background:rgba(0,20,40,.45); }
+  .fm-portrait img { position:absolute; inset:0; width:100%; height:100%; max-height:none; aspect-ratio:auto; object-fit:cover; object-position:50% 15%; border:0; border-radius:0; cursor:zoom-in; }
+  .fm-portrait-letter { position:absolute; inset:0; display:grid; place-items:center; color:rgba(129,212,250,.35); font-size:84px; font-weight:700; }
+  .fm-portrait .img-edit-btn { opacity:0; transition:opacity .15s; }
+  .fm-portrait:hover .img-edit-btn, .fm-portrait .img-edit-btn:focus-visible, .fm-portrait.fm-empty .img-edit-btn { opacity:1; }
+  .fm-pairs { display:flex; flex-direction:column; }
+  .fm-pair { display:flex; justify-content:space-between; gap:10px; padding:3px 0; border-top:1px dashed rgba(255,255,255,.1); font-size:14px; }
+  .fm-pair span { color:var(--text-secondary); }
+  .fm-pair b { min-width:0; color:#f3fbff; text-align:right; overflow-wrap:anywhere; }
+  .fm-pair.fm-lock b { color:#9aaab2; font-weight:400; font-style:italic; }
+  .fm-head { flex:none; flex-direction:row; align-items:center; gap:16px; padding:8px 12px; }
+  .fm-head > b { flex:none; color:#f3fbff; font-size:19px; }
+  .fm-head > .ov-ellip { flex:1; color:var(--text-secondary); font-size:14.5px; }
+  .fm-flag { flex:none; display:inline-flex; align-items:center; gap:6px; cursor:pointer; }
+  .fm-flag input { width:17px; height:17px; margin:0; accent-color:#00e5ff; cursor:inherit; }
+  .fm-two { flex:none; display:grid; gap:8px; }
+  .fm-body-cols { display:grid; grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); gap:0 26px; align-items:center; }
+  .fm-bars { display:flex; flex-direction:column; gap:13px; }
+  .fm-bars .ov-bar { grid-template-columns:24px minmax(0,1fr) 74px; font-size:14px; }
+  .fm-bars .ov-bar-track { height:9px; border-radius:5px; }
+  .fm-bars .ov-bar-val { font-size:13.5px; }
+  .fm-needs { display:flex; flex-direction:column; gap:4px; }
+  .fm-need { display:grid; grid-template-columns:18px 96px minmax(0,1fr) 30px; align-items:center; gap:7px; font-size:14px; }
+  .fm-need > span:nth-child(2) { color:var(--text-secondary); }
+  .fm-need b, .fm-axis b { color:#f3fbff; text-align:right; }
+  .fm-nums { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); text-align:center; }
+  .fm-nums.fm-five { grid-template-columns:repeat(5,minmax(0,1fr)); padding-top:7px; border-top:1px dashed rgba(255,255,255,.12); }
+  .fm-nums span { display:block; color:var(--text-secondary); font-size:12.5px; font-weight:700; letter-spacing:.03em; }
+  .fm-nums b { color:#f3fbff; font-size:19px; line-height:1.2; }
+  .fm-axes { display:flex; flex-direction:column; gap:5px; }
+  .fm-axis { display:grid; grid-template-columns:112px minmax(0,1fr) 32px; align-items:center; gap:10px; font-size:14.5px; }
+  .fm-axis > span:first-child { color:var(--text-secondary); }
+  .fm-track { position:relative; height:7px; overflow:hidden; border-radius:4px; background:rgba(0,0,0,.5); }
+  .fm-track > div { position:absolute; top:0; bottom:0; left:0; width:0; border-radius:4px; transition:width .9s cubic-bezier(.22,.8,.3,1); }
+  .fm-track.fm-mid::after { content:''; position:absolute; top:0; bottom:0; left:50%; width:1px; background:rgba(129,212,250,.7); }
+  .fm-track.fm-mid > div { left:50%; border-radius:0 4px 4px 0; }
+  .fm-track.fm-mid > div.fm-minus { left:auto; right:50%; border-radius:4px 0 0 4px; }
+  .fm-last { padding-top:6px; border-top:1px dashed rgba(255,255,255,.12); font-size:14px; }
+  .fm-last span { color:var(--text-secondary); }
+  .fm-kit { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:0 22px; align-content:start; }
+  @container (max-width:950px) {
+    .fm-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
+    .fm-side { display:grid; grid-template-columns:220px minmax(0,1fr); }
+    .fm-portrait { min-height:280px; }
+    .fm-two { grid-template-columns:minmax(0,1fr)!important; }
+    .fm-kit { grid-template-columns:minmax(0,1fr); }
+  }
+`;
+const FM_STATUS = {
+    'Apprentice Familiar': 'договор ученичества', 'Official Familiar': 'официальный фамильяр', 'Non-Familiar': 'без договора',
+};
+/** Present ones first, otherwise the order of the state. */
+export function fmMembers(familiar) {
+    return Object.entries(asRecord(familiar))
+        .filter(([, value]) => isRecord(value))
+        .map(([id, value]) => ({ id, name: familiarDisplayName(value, id), member: value, present: ovGet(value, 'Is_present') === true }))
+        .sort((a, b) => Number(b.present) - Number(a.present));
+}
+function fmWhere(item) {
+    const location = ovStr(item.member, 'Location');
+    return location && location !== 'Unspecified' ? location : item.present ? 'рядом' : 'неизвестно где';
+}
+function fmPicker(members, selected, hooks) {
+    const row = ovEl('div', 'fm-pick');
+    row.dataset.scrollKey = 'fm:pick';
+    for (const item of members) {
+        const card = ovEl('button', 'fm-card' + (item === selected ? ' active' : '') + (item.present ? '' : ' away'));
+        card.type = 'button';
+        const face = ovEl('div', 'ov-face', item.name.slice(0, 1).toUpperCase());
+        const src = hooks.imageFor('Familiar.' + item.id + '.Image');
+        if (src) {
+            const image = ovEl('img');
+            image.src = src;
+            image.alt = '';
+            image.style.cursor = 'inherit';
+            face.appendChild(image);
+        }
+        const text = ovEl('div', 'fm-card-text');
+        const top = ovEl('div', 'fm-card-top');
+        top.appendChild(ovEl('b', 'ov-ellip', item.name));
+        if (ovGet(item.member, 'Is_in_battle_team') === true)
+            top.appendChild(ovEl('span', 'tk-tag tk-warn', 'в бою'));
+        const where = ovEl('div', 'fm-card-where ov-ellip', fmWhere(item));
+        where.title = where.textContent ?? '';
+        const track = ovEl('div', 'ov-bar-track');
+        const fill = ovEl('div', 'ov-bar-fill bar-red');
+        const hp = ovNum(item.member, 'Hp_curr'), hpMax = ovNum(item.member, 'Hp_max');
+        ovFillAttrs(fill, 'fmpick:' + item.id, 'w', ovPct(hp, hpMax));
+        track.title = 'HP ' + ovShown(hp) + ' / ' + ovShown(hpMax);
+        track.appendChild(fill);
+        text.append(top, where, track);
+        card.append(face, text);
+        card.addEventListener('click', () => { if (item !== selected)
+            hooks.selectOwner('familiar:' + item.id); });
+        row.appendChild(card);
+    }
+    return row;
+}
+function fmPortrait(item, hooks) {
+    const path = 'Familiar.' + item.id + '.Image';
+    const src = hooks.imageFor(path);
+    const box = ovEl('div', 'fm-portrait img-wrapper' + (src ? '' : ' fm-empty'));
+    box.appendChild(ovEl('div', 'fm-portrait-letter ff25-avatar-placeholder', item.name.slice(0, 1).toUpperCase()));
+    const image = ovEl('img', 'ff25-avatar-image');
+    image.dataset.bindImg = path;
+    image.alt = '';
+    if (src)
+        image.src = src;
+    else
+        image.style.display = 'none';
+    const edit = ovEl('div', 'img-edit-btn', '✎');
+    edit.title = 'Сменить портрет';
+    edit.setAttribute('data-save-root', 'Familiar');
+    edit.setAttribute('data-save-leaf', 'Image');
+    edit.dataset.ffmvuFamiliarId = item.id;
+    box.append(image, edit);
+    return box;
+}
+function fmPersonal(member) {
+    const pairs = ovEl('div', 'fm-pairs');
+    const add = (label, value, locked = false) => {
+        if (!value)
+            return;
+        const row = ovEl('div', 'fm-pair' + (locked ? ' fm-lock' : ''));
+        row.append(ovEl('span', '', label), ovEl('b', '', value));
+        pairs.appendChild(row);
+    };
+    for (const [label, field] of [['Пол', 'Gender'], ['Рост', 'Height'], ['Грудь', 'Cup_Size'], ['Фигура', 'Body_Measurements'], ['Волосы', 'CurrentHairstyle'], ['Близость, раз', 'Sex_count'], ['Lewdness', 'Lewdness'], ['Control', 'Control_desire'], ['M-level', 'M_level']]) {
+        add(label, ovStr(member, field));
+    }
+    const open = (ovNum(member, 'Affection') ?? 0) >= 90;
+    const secret = ovStr(member, 'Secret');
+    add('Секрет', open ? secret : 'с 90 привязанности', !open);
+    const card = tkCard('', tkHead('Личное'), pairs);
+    card.style.flex = 'none';
+    return card;
+}
+function fmFlag(label, field, item, hooks) {
+    const box = ovEl('label', 'fm-flag');
+    const input = ovEl('input');
+    input.type = 'checkbox';
+    input.checked = ovGet(item.member, field) === true;
+    input.disabled = hooks.mutationDisabled;
+    input.addEventListener('change', () => hooks.intent({ type: 'familiar.flag.set', familiarId: item.id, field, value: input.checked }));
+    box.append(input, label);
+    return box;
+}
+function fmHeader(item, solo, hooks) {
+    const { member } = item;
+    const status = ovStr(member, 'Familiar_Status');
+    const age = ovStr(member, 'Age');
+    const line = [
+        ovStr(member, 'Race'), ovStr(member, 'Occupation').toLowerCase(), age,
+        'LVL ' + ovShown(ovNum(member, 'Level')), 'EXP ' + ovShown(ovNum(member, 'Exp')) + ' / 1000', 'CORE ' + ovShown(ovNum(member, 'Core-points')),
+        FM_STATUS[status] ?? status, solo ? fmWhere(item) : '',
+    ].filter(Boolean).join(' · ');
+    const card = tkCard('fm-head');
+    if (solo)
+        card.appendChild(ovEl('b', '', item.name));
+    const text = ovEl('span', 'ov-ellip', line);
+    text.title = line;
+    card.append(text, fmFlag('рядом', 'Is_present', item, hooks), fmFlag('в бою', 'Is_in_battle_team', item, hooks));
+    return card;
+}
+function fmBody(item) {
+    const { id, member } = item;
+    const bars = ovEl('div', 'fm-bars');
+    bars.append(ovBar('HP', 'bar-red', 'fm:' + id + ':hp', ovNum(member, 'Hp_curr'), ovNum(member, 'Hp_max')), ovBar('MP', 'bar-blue', 'fm:' + id + ':mp', ovNum(member, 'Mp_curr'), ovNum(member, 'Mp_max')), ovBar('ST', 'bar-green', 'fm:' + id + ':st', ovNum(member, 'Sta_curr'), ovNum(member, 'Sta_max')));
+    const needs = ovEl('div', 'fm-needs');
+    const specs = [
+        ['bladder', 'Bladder', 'Пузырь', '#f4d66e,#d9aa31'], ['thirst', 'Thirst', 'Жажда', '#82b1ff,#4272f5'],
+        ['hunger', 'Hunger', 'Голод', '#ffe082,#fab025'], ['arousal', 'Arousal', 'Возбуждение', '#ff80ab,#fc8bd5'],
+    ];
+    for (const [kind, field, label, colors] of specs) {
+        const value = ovNum(member, 'Physiology.' + field);
+        const row = ovEl('div', 'fm-need');
+        const track = ovEl('div', 'fm-track');
+        const fill = ovEl('div');
+        fill.style.background = 'linear-gradient(90deg,' + colors + ')';
+        ovFillAttrs(fill, 'fm:' + id + ':bar:' + kind, 'w', ovNeedPct(value));
+        track.appendChild(fill);
+        row.append(ovVessel(kind, 'fm:' + id + ':' + kind, ovNeedPct(value), true), ovEl('span', '', label), track, ovEl('b', '', value === null ? '—' : value.toFixed(1)));
+        needs.appendChild(row);
+    }
+    const cols = ovEl('div', 'fm-body-cols');
+    cols.append(bars, needs);
+    return tkCard('', tkHead('Тело'), cols);
+}
+function fmNumbers(member) {
+    const block = (className, fields) => {
+        const box = ovEl('div', 'fm-nums' + className);
+        for (const [label, field] of fields) {
+            const cell = ovEl('div');
+            cell.append(ovEl('span', '', label), ovEl('b', '', ovShown(ovNum(member, field))));
+            box.appendChild(cell);
+        }
+        return box;
+    };
+    return tkCard('', tkHead('Характеристики'), block('', [['STR', 'Strength'], ['AGI', 'Agility'], ['CON', 'Constitution'], ['INT', 'Intelligence'], ['WIS', 'Wisdom'], ['CHA', 'Charisma']]), block(' fm-five', [['P.ATK', 'Physical_attack'], ['P.DEF', 'Physical_defense'], ['M.ATK', 'Magic_attack'], ['M.DEF', 'Magic_defense'], ['M.AST', 'Magic_assist']]));
+}
+/** The relationship between the player and one actor, whichever side it is stored on. */
+export function fmRelation(state, actorIds) {
+    for (const raw of Object.values(asRecord(asRecord(state.Narrative).Relationships))) {
+        if (!isRecord(raw))
+            continue;
+        const pair = [String(raw.A ?? ''), String(raw.B ?? '')];
+        if (pair.includes('player') && pair.some(id => actorIds.includes(id)))
+            return raw;
+    }
+    return null;
+}
+export function fmAxis(label, key, value, color, centred = false) {
+    const row = ovEl('div', 'fm-axis');
+    const track = ovEl('div', 'fm-track' + (centred ? ' fm-mid' : ''));
+    const fill = ovEl('div', centred && (value ?? 0) < 0 ? 'fm-minus' : '');
+    fill.style.background = centred && (value ?? 0) < 0 ? '#ff8a80' : color;
+    ovFillAttrs(fill, key, 'w', centred ? Math.abs(value ?? 0) / 2 : value ?? 0);
+    track.appendChild(fill);
+    row.append(ovEl('span', '', label), track, ovEl('b', '', ovShown(value)));
+    return row;
+}
+export const FM_AXES = [
+    ['Доверие', 'Bond', '#69f0ae', true], ['Влечение', 'Sparks', '#ff80ab', false], ['Обида', 'Grudge', '#ffab40', false], ['Страх', 'Fear', '#b39ddb', false],
+];
+function fmAttitude(item, hooks) {
+    const relation = fmRelation(hooks.state, [item.id, statusText(item.member.ID, item.id)]);
+    const axes = ovEl('div', 'fm-axes');
+    axes.appendChild(fmAxis('Привязанность', 'fm:' + item.id + ':affection', ovNum(item.member, 'Affection'), 'linear-gradient(90deg,#ff5c8d,#ff80ab)'));
+    if (relation)
+        for (const [label, field, color, centred] of FM_AXES)
+            axes.appendChild(fmAxis(label, 'fm:' + item.id + ':' + field, ovNum(relation, field), color, centred));
+    const card = tkCard('', tkHead('Отношение к герою'), axes);
+    const dynamic = relation ? ovStr(relation, 'Dynamic') : '';
+    const shift = relation ? ovStr(relation, 'LastShift') : '';
+    if (dynamic || shift) {
+        const last = ovEl('div', 'fm-last ov-clamp2', dynamic);
+        if (shift)
+            last.appendChild(ovEl('span', '', (dynamic ? ' · ' : '') + shift));
+        last.title = [dynamic, shift].filter(Boolean).join('\n');
+        card.appendChild(last);
+    }
+    return card;
+}
+function fmMood(item, hooks) {
+    const { id, member } = item;
+    const at = (domain, key) => ['Familiar', id, domain, key];
+    const entries = [
+        ...tkActive(member.MentalStates).map(([key, entry]) => ({ name: statusText(entry.State, key), desc: statusText(entry.Cause, ''), meta: tkSeverity(entry), value: entry, path: at('MentalStates', key) })),
+        ...tkActive(member.InnerThreads).map(([key, entry]) => ({ name: statusText(entry.Subject, key), desc: [statusText(entry.Stance, ''), statusText(entry.Tension, '')].filter(Boolean).join('; '), meta: 'внутри', value: entry, path: at('InnerThreads', key) })),
+        ...tkActive(member.Conditions).map(([key, entry]) => ({ name: statusText(entry.State, key), desc: statusText(entry.Cause, ''), meta: ['тело', tkSeverity(entry)].filter(Boolean).join(' · '), value: entry, path: at('Conditions', key) })),
+    ];
+    if (!entries.length)
+        return tkCard('', tkHead('Настрой и состояние'), ovEl('div', 'tk-none', 'Ничего особенного.'));
+    const list = ovEl('div', 'tk-scroll');
+    list.dataset.scrollKey = 'fm:mood:' + id;
+    for (const entry of entries)
+        list.appendChild(tkEntry(entry, hooks));
+    tkFitLines(list, [99, 3, 2, 1]);
+    return tkCard('', tkHead('Настрой и состояние · ' + entries.length), list);
+}
+function fmKit(item, hooks) {
+    const { id, member } = item;
+    const entries = [];
+    for (const [domain, label] of [['Skills', ''], ['Spells', 'заклинание'], ['Talents', 'талант'], ['Buffs', 'эффект'], ['Ailments', 'недуг']]) {
+        for (const [key, entry] of tkRecords(member[domain])) {
+            const tier = statusText(entry.Tier, '').trim();
+            const cost = statusText(entry.Cost, '').trim();
+            entries.push({
+                name: tkTitle(key, entry), desc: tkDesc(entry), value: entry, path: ['Familiar', id, domain, key],
+                meta: [label, tier && (/^\d+$/.test(tier) ? 'Tier ' + tier : tier), /^[—–-]*$/.test(cost) ? '' : cost].filter(Boolean).join(' · '),
+            });
+        }
+    }
+    if (!entries.length)
+        return tkCard('', tkHead('Навыки, таланты, эффекты · 0', 'пока нет'));
+    const list = ovEl('div', 'tk-scroll fm-kit');
+    list.dataset.scrollKey = 'fm:kit:' + id;
+    for (const entry of entries)
+        list.appendChild(tkEntry(entry, hooks));
+    tkFitLines(list, [99, 4, 3, 2, 1]);
+    return tkCard('tk-grow', tkHead('Навыки, таланты, эффекты · ' + entries.length), list);
+}
+export function renderFamiliarsTab(tab, hooks) {
+    const members = fmMembers(hooks.state.Familiar);
+    if (!members.length) {
+        const empty = tkCard('', tkHead('Фамильяры · 0'), ovEl('div', 'tk-none', 'Фамильяров пока нет. Здесь появится карточка, когда персонаж станет фамильяром.'));
+        empty.style.flex = 'none';
+        tab.replaceChildren(empty);
+        return;
+    }
+    const selected = members.find(item => 'familiar:' + item.id === hooks.ownerId) ?? members[0];
+    const solo = members.length === 1;
+    const grid = ovEl('div', 'tk-fill fm-grid' + (solo ? ' fm-solo' : ''));
+    if (!solo)
+        grid.appendChild(fmPicker(members, selected, hooks));
+    const side = ovEl('div', 'ov-col fm-side');
+    side.append(fmPortrait(selected, hooks), fmPersonal(selected.member));
+    const main = ovEl('div', 'ov-col');
+    const first = ovEl('div', 'fm-two');
+    first.style.gridTemplateColumns = 'minmax(0,1.3fr) minmax(0,1fr)';
+    first.append(fmBody(selected), fmNumbers(selected.member));
+    const second = ovEl('div', 'fm-two');
+    second.style.gridTemplateColumns = 'minmax(0,1fr) minmax(0,1.2fr)';
+    second.append(fmAttitude(selected, hooks), fmMood(selected, hooks));
+    main.append(fmHeader(selected, solo, hooks), first, second, fmKit(selected, hooks));
+    grid.append(side, main);
+    tab.replaceChildren(grid);
+    ovAnimateFills(tab);
+}
+
+// ---- bundled from dist/src/lumi/statusmenu-world.js ----
+/**
+ * World: what is known about places, factions, ruins and events.
+ * People: everybody met who is not a familiar. GM notes, NPC knowledge and
+ * agendas are spoilers and stay on Variables.
+ */
+export const WORLD_CSS = `
+  .wd-grid { flex:none; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:start; color:var(--text-primary); font-size:15px; line-height:1.35; }
+  .wd-person { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1.25fr); gap:6px 26px; align-items:center; padding:9px 0; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
+  .wd-person:hover { background:rgba(0,229,255,.04); }
+  .wd-who { display:flex; align-items:center; gap:12px; min-width:0; }
+  .wd-who > div:last-child { flex:1; min-width:0; }
+  .wd-name { display:flex; align-items:center; gap:8px; min-width:0; }
+  .wd-name b { color:#f3fbff; font-size:15.5px; }
+  .wd-where { color:#9fc4d0; font-size:13.5px; }
+  .wd-axes { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:3px 22px; }
+  .wd-axes .fm-axis { grid-template-columns:70px minmax(0,1fr) 30px; font-size:13.5px; }
+  .wd-dynamic { margin-top:4px; font-size:14px; }
+  .wd-dynamic span { color:#9fc4d0; }
+  @container (max-width:900px) { .wd-grid, .wd-person { grid-template-columns:minmax(0,1fr); } }
+`;
+const WD_REPUTATION = { hostile: 'враждебны', strained: 'натянуто', neutral: 'нейтрально', favorable: 'расположены', respected: 'уважают' };
+export function renderWorldTab(tab, hooks) {
+    const world = asRecord(hooks.state.World_Calc);
+    const section = (title, key) => {
+        const records = tkRecords(world[key]);
+        if (!records.length)
+            return null;
+        const list = ovEl('div');
+        list.style.setProperty('--tk-lines', '4');
+        for (const [id, item] of records) {
+            const reputation = statusText(item.ReputationTier, '');
+            list.appendChild(tkEntry({ name: tkTitle(id, item), desc: tkDesc(item), meta: WD_REPUTATION[reputation] ?? reputation, value: item, path: ['World_Calc', key, id] }, hooks));
+        }
+        return tkCard('', tkHead(title + ' · ' + records.length), list);
+    };
+    const left = ovEl('div', 'ov-col');
+    const right = ovEl('div', 'ov-col');
+    for (const [column, title, key] of [[left, 'События', 'Events'], [right, 'Места', 'Locations'], [left, 'Фракции', 'Factions'], [right, 'Руины', 'Ruins']]) {
+        const card = section(title, key);
+        if (card)
+            column.appendChild(card);
+    }
+    const grid = ovEl('div', 'wd-grid');
+    const columns = [left, right].filter(column => column.childElementCount);
+    if (!columns.length)
+        grid.appendChild(tkCard('', tkHead('Мир'), ovEl('div', 'tk-none', 'Пока пусто. События, места, фракции и руины появятся здесь, когда модель их запишет.')));
+    grid.append(...columns);
+    if (columns.length < 2)
+        grid.style.gridTemplateColumns = 'minmax(0,1fr)';
+    tab.replaceChildren(grid);
+}
+export function wdPeople(state) {
+    const narrative = asRecord(state.Narrative);
+    const scene = asRecord(narrative.Scene).PresentNPCs;
+    const present = new Set((Array.isArray(scene) ? scene : []).map(String));
+    const familiars = new Set(Object.entries(asRecord(state.Familiar)).flatMap(([id, member]) => [id, statusText(asRecord(member).ID, id)]));
+    return Object.entries(asRecord(narrative.NPCs))
+        .filter(([id, npc]) => isRecord(npc) && !familiars.has(id))
+        .map(([id, raw]) => ({ id, name: statusText(raw.DisplayName ?? raw.Name, id), npc: raw, present: present.has(id) }))
+        .sort((a, b) => Number(b.present) - Number(a.present));
+}
+export function renderPeopleTab(tab, hooks) {
+    const people = wdPeople(hooks.state);
+    const list = ovEl('div');
+    for (const person of people) {
+        const { id, npc } = person;
+        const row = ovEl('div', 'wd-person');
+        const who = ovEl('div', 'wd-who');
+        const text = ovEl('div');
+        const name = ovEl('div', 'wd-name');
+        name.appendChild(ovEl('b', 'ov-ellip', person.name));
+        if (person.present)
+            name.appendChild(ovEl('span', 'tk-tag', 'рядом'));
+        const status = ovStr(npc, 'Status');
+        if (status && status.toLowerCase() !== 'active')
+            name.appendChild(ovEl('span', 'tk-tag tk-warn', status));
+        const role = ovStr(npc, 'Role');
+        const roleLine = ovEl('div', 'ov-clamp2', role);
+        roleLine.title = role;
+        const seen = person.present ? '' : [ovStr(npc, 'LastSeenAt.Date'), ovStr(npc, 'LastSeenAt.Time')].filter(Boolean).join(', ');
+        const where = [ovStr(npc, 'Location'), seen && 'виделись ' + seen].filter(Boolean).join(' · ');
+        const whereLine = ovEl('div', 'wd-where ov-clamp2', where);
+        whereLine.title = where;
+        text.append(name, roleLine, whereLine);
+        who.append(ovEl('div', 'ov-face', person.name.slice(0, 1).toUpperCase()), text);
+        const relation = fmRelation(hooks.state, [id]);
+        const side = ovEl('div');
+        side.style.minWidth = '0';
+        const dynamic = relation ? ovStr(relation, 'Dynamic') : '';
+        const shift = relation ? ovStr(relation, 'LastShift') : '';
+        if (relation) {
+            const axes = ovEl('div', 'wd-axes');
+            for (const [label, field, color, centred] of FM_AXES)
+                axes.appendChild(fmAxis(label, 'wd:' + id + ':' + field, ovNum(relation, field), color, centred));
+            side.appendChild(axes);
+            if (dynamic || shift) {
+                const line = ovEl('div', 'wd-dynamic ov-clamp2', dynamic);
+                if (shift)
+                    line.appendChild(ovEl('span', '', (dynamic ? ' · ' : '') + shift));
+                line.title = [dynamic, shift].filter(Boolean).join('\n');
+                side.appendChild(line);
+            }
+        }
+        else
+            side.appendChild(ovEl('div', 'tk-none', 'отношения ещё не сложились'));
+        row.append(who, side);
+        row.addEventListener('click', () => {
+            const shown = {};
+            for (const [label, value] of [['Кто', role], ['Где', ovStr(npc, 'Location')], ['Виделись', seen], ['Отношение', dynamic], ['Последнее', shift]])
+                if (value)
+                    shown[label] = value;
+            hooks.detail(person.name, shown);
+        });
+        list.appendChild(row);
+    }
+    if (!people.length)
+        list.appendChild(ovEl('div', 'tk-none', 'Пока никого. Здесь появятся все, с кем сведёт история.'));
+    const card = tkCard('', tkHead('Люди · ' + people.length, asRecord(hooks.state.Familiar) && Object.keys(asRecord(hooks.state.Familiar)).length ? 'фамильяры — на своей вкладке' : ''), list);
+    const box = ovEl('div', 'wd-grid');
+    box.style.gridTemplateColumns = 'minmax(0,1fr)';
+    box.appendChild(card);
+    tab.replaceChildren(box);
+    ovAnimateFills(tab);
+}
 
 // ---- bundled from dist/src/lumi/statusmenu-legacy-view.js ----
-const TAB_IDS = {
-    overview: 'tab-tab-1',
-    attributes: 'tab-tab-1770046656361',
-    familiars: 'tab-tab-1770138241595',
-    wardrobe: 'tab-outfits',
-    equipment: 'tab-tab-1770203490813',
-    items: 'tab-tab-1770205420551',
-    others: 'tab-tab-1770205502569',
-    ffstate: 'tab-ff-state',
-    variables: 'tab-variables',
-};
-const TAB_ORDER = [
-    'overview', 'attributes', 'familiars', 'wardrobe',
-    'equipment', 'items', 'others', 'ffstate', 'variables',
+/** Tab bar, left to right. Overview and Wardrobe keep the containers of the original template. */
+const TABS = [
+    { tab: 'overview', title: 'Overview', id: 'tab-tab-1' },
+    { tab: 'attributes', title: 'Attributes', id: 'tab-attributes' },
+    { tab: 'familiars', title: 'Familiars', id: 'tab-familiars' },
+    { tab: 'items', title: 'Items', id: 'tab-items' },
+    { tab: 'wardrobe', title: 'Wardrobe', id: 'tab-outfits' },
+    { tab: 'world', title: 'World', id: 'tab-world' },
+    { tab: 'people', title: 'People', id: 'tab-people' },
+    { tab: 'variables', title: 'Variables', id: 'tab-variables' },
 ];
-const EMPTY_TEXT = {
-    simple: 'None',
-    quest: 'No active quests',
-    inventory: 'Empty inventory',
-    'equipment-action': 'Nothing equipped',
-};
 const PLACEHOLDER_IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 200'%3E%3Crect fill='%23e0e0e0' width='300' height='200'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='0.3em' fill='%23999' font-size='16' font-family='sans-serif'%3ENo Image%3C/text%3E%3C/svg%3E";
 const LOCAL_IMAGE_PREFIX = 'mzsb_img_';
-function record(value) {
-    return isRecord(value) ? value : {};
-}
 function legacyTupleValue(value) {
     return Array.isArray(value) && value.length >= 2 && typeof value[1] === 'string' ? value[0] : value;
 }
@@ -1626,13 +2856,6 @@ function getPath(root, path) {
         value = value[part];
     }
     return legacyTupleValue(value);
-}
-function numberAt(root, path) {
-    const raw = getPath(root, path);
-    if (raw === null || raw === undefined || raw === '' || raw === '???')
-        return null;
-    const value = Number(raw);
-    return Number.isFinite(value) ? value : null;
 }
 function imageStoragePath(target) {
     if (target.kind === 'player-avatar')
@@ -1745,84 +2968,12 @@ function compressLocalImage(file) {
         reader.readAsDataURL(file);
     });
 }
-function shownNumber(value) {
-    if (value === null)
-        return '—';
-    return String(Number.isInteger(value) ? value : Math.round(value * 10) / 10);
-}
-function setSlot(fragment, name, value) {
-    const element = fragment.querySelector('[data-slot="' + name + '"]');
-    if (!element)
-        return;
-    element.textContent = value;
-    if (value)
-        element.style.display = '';
-}
-function describe(raw) {
-    const value = legacyTupleValue(raw);
-    if (value === null || value === undefined)
-        return '';
-    if (!isRecord(value))
-        return String(value);
-    for (const key of ['Desc', 'description', 'name', 'type']) {
-        if (value[key] !== undefined)
-            return statusText(value[key], '');
-    }
-    return '';
-}
-function ownerRefForId(state, ownerId) {
-    return statusOwnerById(state, ownerId).ref;
-}
 // Runtime layout corrections; the frozen legacy export remains unchanged.
 const STATUS_LAYOUT_CSS = `
   :host { container-type:inline-size; }
   .tab-nav { flex:0 0 auto; }
   .tab-btn { padding:10px 17px; white-space:nowrap; }
   .tab-content { flex:1 1 auto; height:auto; min-height:0; scrollbar-gutter:stable; }
-  .ffmvu-familiar-sheet { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,3fr); gap:8px; width:100%; min-width:0; align-items:start; }
-  .ffmvu-familiar-sheet>.prop-row-wrapper { width:auto!important; min-width:0; padding:0; }
-  .ffmvu-familiar-full { grid-column:1/-1; }
-  .ffmvu-familiar-portrait-col>.grid-group-card,.ffmvu-familiar-basic-col>.grid-group-card { height:auto; margin-top:0; }
-  .ffmvu-familiar-portrait-col .img-wrapper { width:100%!important; height:auto; display:block!important; }
-  .ffmvu-familiar-portrait-col .avatar-img { height:auto!important; max-height:none; aspect-ratio:3/4; object-fit:contain; }
-  .ffmvu-familiar-portrait-col .grid-group-content { margin:0; }
-  .ffmvu-familiar-portrait-col .prop-row-wrapper { padding:0; }
-  .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { display:grid; grid-template-columns:repeat(15,minmax(0,1fr)); gap:2px 12px; margin:0; }
-  .ffmvu-familiar-basic-col .ffmvu-familiar-field { width:auto!important; min-width:0; padding:0; grid-column:span 5; }
-  .ffmvu-familiar-basic-col .ffmvu-familiar-combat { grid-column:span 3; }
-  .ffmvu-familiar-basic-col .ffmvu-familiar-section,.ffmvu-familiar-aux-wrap { grid-column:1/-1; min-width:0; padding:0!important; }
-  .ffmvu-familiar-basic-col .prop-row { display:grid; grid-template-columns:auto minmax(0,1fr); gap:6px; font-size:14px; line-height:1.35; align-items:start; padding:3px 0; }
-  .ffmvu-familiar-basic-col .prop-label { margin:0; padding:0; }
-  .ffmvu-familiar-basic-col .prop-val { text-align:right; overflow-wrap:anywhere; }
-  .ffmvu-familiar-basic-col .nested-section-header { margin:6px 0 3px; }
-  .ffmvu-familiar-aux { margin:4px 0; }
-  .ffmvu-familiar-mini-title { font-size:14px; }
-  .ffmvu-familiar-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 8px; margin:0; }
-  .ffmvu-familiar-fields>.prop-row-wrapper { width:auto!important; min-width:0; padding:0; grid-column:1/-1; }
-  .ffmvu-familiar-fields>.prop-row-wrapper:nth-child(-n+2) { grid-column:span 1; }
-  .ffmvu-familiar-phys-grid { gap:10px 12px; padding-top:4px; }
-  .ffmvu-familiar-phys-head { font-size:14px; }
-  .ffmvu-interior-row { grid-template-columns:125px minmax(0,1fr); gap:12px; }
-  .ffmvu-interior-entry { display:grid; grid-template-columns:minmax(0,1fr) auto auto; gap:6px; padding:4px 0; }
-  .ffmvu-interior-entry+.ffmvu-interior-entry { border-top:1px solid rgba(129,212,250,.16); }
-  .ffmvu-interior-text { font-size:15px; line-height:1.45; }
-  .ffmvu-interior-action { font-size:12px; min-height:26px; padding:3px 6px; align-self:start; }
-  @container (max-width:1000px) {
-    .ffmvu-familiar-sheet { grid-template-columns:minmax(0,1fr) minmax(0,3fr); }
-    .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { gap:2px 8px; }
-    .ffmvu-familiar-basic-col .ffmvu-familiar-combat { grid-column:span 5; }
-    .ffmvu-familiar-aux { grid-template-columns:1fr; }
-  }
-  @container (max-width:650px) {
-    .ffmvu-familiar-sheet { grid-template-columns:minmax(0,1fr); }
-    .ffmvu-familiar-sheet>.ffmvu-familiar-portrait-col { width:min(70%,240px)!important; justify-self:center; }
-    .ffmvu-familiar-basic-col>.grid-group-card>.grid-group-content { grid-template-columns:repeat(2,minmax(0,1fr)); }
-    .ffmvu-familiar-basic-col .ffmvu-familiar-field { grid-column:span 1; }
-    .ffmvu-interior-row { grid-template-columns:minmax(0,1fr); gap:2px; }
-    .ffmvu-interior-entry { grid-template-columns:minmax(0,1fr) auto; }
-    .ffmvu-interior-text { grid-column:1/-1; }
-    .ffmvu-interior-action { justify-self:start; }
-  }
 `;
 function hideDetailModal(modal) {
     if (!modal)
@@ -1848,13 +2999,13 @@ function shadowCss() {
         + '.ve-snapshot-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex:0 0 auto;padding:2px 0 0;}'
         + '.ve-snapshot-note{flex:1;min-width:0;color:var(--text-secondary);font-size:.76em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}'
         + '.ve-snapshot-layout>.ve-shell{flex:1 1 auto;height:auto;min-height:0;}'
-        + '.ffmvu-familiar-portrait-col>.grid-group-card,.ffmvu-familiar-basic-col>.grid-group-card{height:100%;}.ffmvu-familiar-portrait-col>.grid-group-card{display:flex;flex-direction:column;}.ffmvu-familiar-portrait-col>.grid-group-card>.grid-group-content{flex:1;align-items:stretch;}.ffmvu-familiar-portrait-col .img-wrapper{height:100%;}.ffmvu-familiar-portrait-col .avatar-img{height:100%!important;max-height:306px;object-fit:contain;}'
-        + '.ffmvu-familiar-aux-wrap{padding-top:4px!important;padding-bottom:4px!important;}.ffmvu-familiar-aux{display:grid;grid-template-columns:1fr 1fr;gap:8px;width:100%;}.ffmvu-familiar-aux-box{min-width:0;padding:6px;border:1px solid rgba(0,229,255,.18);border-radius:4px;background:rgba(0,0,0,.16);}.ffmvu-familiar-mini-title{font-size:.82em;font-weight:700;color:var(--accent-primary);padding-bottom:3px;margin-bottom:4px;border-bottom:1px solid rgba(0,229,255,.2);}.ffmvu-familiar-fields{display:flex;flex-wrap:wrap;margin:0 -4px;}'
-        + '.ffmvu-familiar-phys-grid{display:grid;grid-template-columns:1fr 1fr;gap:6px 8px;}.ffmvu-familiar-phys-item{min-width:0;}.ffmvu-familiar-phys-head{display:flex;justify-content:space-between;gap:5px;margin-bottom:3px;color:var(--text-secondary);font-size:.78em;}.ffmvu-familiar-phys-head strong{color:var(--text-primary);font-weight:600;}.ffmvu-familiar-phys-item .stat-bar-track{height:7px;}'
-        + '.ffmvu-familiar-full{width:100%!important;flex:1 0 100%!important;padding-top:5px!important;}.ffmvu-familiar-interior{display:grid;}.ffmvu-interior-row{display:grid;grid-template-columns:135px minmax(0,1fr);gap:12px;padding:6px 4px;border-bottom:1px dashed rgba(255,255,255,.12);}.ffmvu-interior-row:last-child{border-bottom:0;}.ffmvu-interior-label{color:var(--text-secondary);font-weight:700;}.ffmvu-interior-stack{display:grid;gap:4px;min-width:0;}.ffmvu-interior-entry{display:flex;align-items:flex-start;gap:6px;min-width:0;}.ffmvu-interior-text{flex:1;min-width:0;color:var(--text-primary);overflow-wrap:anywhere;}.ffmvu-interior-action{flex:0 0 auto;background:transparent;border:1px solid rgba(0,229,255,.28);border-radius:3px;color:var(--text-secondary);padding:1px 5px;font:inherit;font-size:.7em;cursor:pointer;}.ffmvu-interior-action:disabled{opacity:.4;cursor:not-allowed;}.ffmvu-interior-lock{color:#9aaab2;font-style:italic;}'
-        + '@media(max-width:720px){.ffmvu-familiar-aux{grid-template-columns:1fr;}.ffmvu-interior-row{grid-template-columns:110px minmax(0,1fr);}}'
         + STATUS_LAYOUT_CSS
         + OVERVIEW_CSS
+        + TABKIT_CSS
+        + ATTRIBUTES_CSS
+        + ITEMS_CSS
+        + FAMILIARS_CSS
+        + WORLD_CSS
         + VARIABLES_EDITOR_CSS;
 }
 function bindValues(root, data) {
@@ -1936,7 +3087,7 @@ function formatDetail(container, value, depth = 0) {
         row.style.paddingLeft = Math.min(depth * 8, 24) + 'px';
         const keyElement = document.createElement('span');
         keyElement.className = 'detail-key';
-        keyElement.textContent = key + ':';
+        keyElement.textContent = (DETAIL_LABELS[key] ?? key) + ':';
         const valueElement = document.createElement('span');
         valueElement.className = 'detail-val';
         if (isRecord(legacyTupleValue(child)) || Array.isArray(legacyTupleValue(child))) {
@@ -1949,6 +3100,13 @@ function formatDetail(container, value, depth = 0) {
         container.appendChild(row);
     }
 }
+/** Field names the player sees most; everything else is shown as it is stored. */
+const DETAIL_LABELS = {
+    Name: 'Название', Desc: 'Описание', Appearance: 'Внешний вид', Look: 'Внешний вид', Type: 'Тип', Slot: 'Место', Rarity: 'Редкость',
+    Level: 'Уровень', Qty: 'Количество', Cost: 'Стоимость', State: 'Состояние', Severity: 'Сила', Cause: 'Причина', ClearWhen: 'Пройдёт, когда',
+    Status: 'Статус', Subject: 'О чём', Stance: 'Решает', Tension: 'Мешает', WeaponDamage: 'Урон', WeaponMagDamage: 'Маг. урон',
+    ArmorPDefBonus: 'P.DEF', ArmorMDefBonus: 'M.DEF', MaxHPBonus: 'HP', MaxMPBonus: 'MP', ReputationTier: 'Отношение', Reward: 'Награда', Difficulty: 'Сложность',
+};
 const LEGACY_DETAIL_HIDDEN_FIELDS = new Set(['$meta', '$key', 'template', 'name']);
 function legacyEditValue(raw) {
     if (raw === 'true')
@@ -1982,8 +3140,16 @@ function showDetail(root, title, value, edit) {
             return;
         const actions = document.createElement('div');
         actions.style.cssText = 'margin-top:15px;display:flex;justify-content:flex-end;gap:8px;';
+        if (edit.onRemove) {
+            const remove = document.createElement('button');
+            remove.textContent = 'Удалить';
+            remove.disabled = edit.mutationDisabled;
+            remove.style.cssText = 'margin-right:auto;background:rgba(255,100,100,.15);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
+            remove.addEventListener('click', () => { hideDetailModal(modal); edit.onRemove?.(); });
+            actions.appendChild(remove);
+        }
         const button = document.createElement('button');
-        button.textContent = '✏ Edit';
+        button.textContent = '✏ Правка';
         button.disabled = edit.mutationDisabled;
         button.style.cssText = 'background:rgba(0,229,255,.15);border:1px solid rgba(0,229,255,.4);color:#00e5ff;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
         button.addEventListener('click', () => {
@@ -1996,13 +3162,13 @@ function showDetail(root, title, value, edit) {
                 const row = document.createElement('div');
                 row.style.cssText = 'padding:4px 0;border-bottom:1px dotted rgba(255,255,255,.1);display:flex;align-items:flex-start;gap:8px;';
                 const label = document.createElement('span');
-                label.textContent = key + ':';
+                label.textContent = (DETAIL_LABELS[key] ?? key) + ':';
                 label.style.cssText = 'color:var(--accent-primary);font-weight:bold;min-width:80px;padding-top:6px;flex-shrink:0;';
                 const input = document.createElement('textarea');
                 input.dataset.field = key;
                 input.style.cssText = 'flex:1;background:rgba(255,255,255,.08);border:1px solid var(--border-color);color:var(--text-primary);padding:4px 8px;border-radius:4px;font-size:.9em;font-family:inherit;resize:vertical;box-sizing:border-box;';
                 const shown = child !== null && typeof child === 'object' ? JSON.stringify(child, null, 2) : child === null || child === undefined ? '' : String(child);
-                input.value = shown;
+                input.defaultValue = shown;
                 const lineCount = shown.split('\n').length;
                 input.rows = Math.min(12, Math.max(2, lineCount, Math.ceil(shown.length / 40)));
                 row.append(label, input);
@@ -2012,18 +3178,18 @@ function showDetail(root, title, value, edit) {
             const editActions = document.createElement('div');
             editActions.style.cssText = 'margin-top:15px;display:flex;justify-content:flex-end;gap:8px;';
             const cancel = document.createElement('button');
-            cancel.textContent = 'Cancel';
+            cancel.textContent = 'Отмена';
             cancel.style.cssText = 'background:rgba(255,100,100,.15);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
             cancel.addEventListener('click', renderReadOnly);
             const save = document.createElement('button');
-            save.textContent = '💾 Save';
+            save.textContent = '💾 Сохранить';
             save.disabled = edit.mutationDisabled;
             save.style.cssText = 'background:rgba(0,200,100,.2);border:1px solid rgba(0,200,100,.5);color:#00c864;padding:6px 16px;border-radius:4px;cursor:pointer;font-size:.9em;';
             save.addEventListener('click', () => {
                 const fields = {};
                 form.querySelectorAll('textarea[data-field]').forEach(input => {
                     const field = input.dataset.field;
-                    if (field)
+                    if (field && input.value !== input.defaultValue)
                         fields[field] = legacyEditValue(input.value);
                 });
                 edit.onSave(fields);
@@ -2054,13 +3220,13 @@ function showEquipTarget(root, state, sourceOwner, itemKey, onIntent) {
     const content = document.createElement('div');
     content.style.cssText = 'background:#001f3f;border:1px solid #00e5ff;padding:20px;border-radius:8px;width:90%;max-width:min(400px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;color:#e0f7fa;box-shadow:0 0 20px rgba(0,229,255,.2);box-sizing:border-box;';
     const title = document.createElement('h3');
-    title.textContent = 'Equip to...';
+    title.textContent = 'Кому надеть?';
     title.style.cssText = 'margin-top:0;color:#00e5ff;margin-bottom:15px;border-bottom:1px solid rgba(0,229,255,.3);padding-bottom:10px;';
     const list = document.createElement('div');
     list.style.cssText = 'display:flex;flex-direction:column;gap:8px;max-height:300px;overflow-y:auto;margin-bottom:15px;';
     for (const owner of owners) {
         const button = document.createElement('button');
-        button.textContent = owner.ref.kind === 'player' ? 'Main Character' : owner.label + ' (Familiar)';
+        button.textContent = owner.label;
         button.style.cssText = 'padding:12px;background:rgba(0,229,255,.1);border:1px solid rgba(0,229,255,.3);color:#e0f7fa;border-radius:4px;cursor:pointer;text-align:left;font-size:1em;';
         button.addEventListener('click', () => {
             onIntent({ type: 'equipment.equip', sourceOwner, targetOwner: owner.ref, itemKey });
@@ -2068,7 +3234,7 @@ function showEquipTarget(root, state, sourceOwner, itemKey, onIntent) {
         list.appendChild(button);
     }
     const cancel = document.createElement('button');
-    cancel.textContent = 'Cancel';
+    cancel.textContent = 'Отмена';
     cancel.style.cssText = 'width:100%;padding:10px;background:rgba(255,100,100,.1);border:1px solid rgba(255,100,100,.4);color:#ff6b6b;border-radius:4px;cursor:pointer;font-weight:bold;';
     content.append(title, list, cancel);
     overlay.appendChild(content);
@@ -2078,7 +3244,7 @@ function showEquipTarget(root, state, sourceOwner, itemKey, onIntent) {
         dismiss(); });
     list.querySelectorAll('button').forEach(button => button.addEventListener('click', dismiss));
 }
-function openImageEditor(root, state, target, onIntent, mutationDisabled) {
+function openImageEditor(root, state, target, onIntent, mutationDisabled, onLocalImage) {
     const previous = root.getElementById('ffmvu-image-edit-overlay');
     (previous && layerOf(previous) ? layerOf(previous) : previous)?.remove();
     const overlay = document.createElement('div');
@@ -2087,7 +3253,7 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled) {
     const content = document.createElement('div');
     content.style.cssText = 'background:#001f3f;border:1px solid #00e5ff;padding:20px;border-radius:8px;width:90%;max-width:400px;max-height:90%;overflow:auto;color:#e0f7fa;box-shadow:0 0 20px rgba(0,0,0,.5);box-sizing:border-box;';
     const title = document.createElement('h3');
-    title.textContent = target.kind === 'world-map' ? 'Edit Map Image' : 'Edit Avatar';
+    title.textContent = target.kind === 'world-map' ? 'Картинка карты' : 'Портрет';
     title.style.cssText = 'margin:0 0 14px;color:#00e5ff;';
     const path = imageStoragePath(target);
     const local = readLocalImage(path);
@@ -2099,20 +3265,20 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled) {
         urlInput.value = current;
     urlInput.style.cssText = 'width:100%;padding:10px;background:rgba(255,255,255,.1);border:1px solid rgba(0,229,255,.3);color:#e0f7fa;border-radius:4px;box-sizing:border-box;';
     const save = document.createElement('button');
-    save.textContent = 'Save URL';
+    save.textContent = 'Сохранить ссылку';
     save.disabled = mutationDisabled;
     save.style.cssText = 'margin-top:8px;width:100%;padding:10px;background:rgba(0,229,255,.2);border:1px solid #00e5ff;color:#00e5ff;border-radius:4px;cursor:pointer;font-weight:bold;';
     const divider = document.createElement('div');
-    divider.textContent = '— or —';
+    divider.textContent = '— или —';
     divider.style.cssText = 'text-align:center;color:#81d4fa;margin:14px 0;';
     const browse = document.createElement('button');
-    browse.textContent = '📂 Browse Local File';
+    browse.textContent = '📂 Выбрать файл';
     browse.style.cssText = 'width:100%;padding:10px;background:rgba(0,229,255,.1);border:1px dashed rgba(0,229,255,.4);color:#81d4fa;border-radius:4px;cursor:pointer;font-weight:bold;';
     const hint = document.createElement('div');
-    hint.textContent = 'Local files are compressed and stored only in this browser (max 1920px, ~1.5MB), matching the legacy StatusMenu behavior.';
+    hint.textContent = 'Файл сжимается (до 1920 px, около 1,5 МБ) и хранится только в этом браузере.';
     hint.style.cssText = 'font-size:.8em;color:rgba(129,212,250,.75);margin-top:6px;';
     const close = document.createElement('button');
-    close.textContent = 'Cancel';
+    close.textContent = 'Отмена';
     close.style.cssText = 'margin-top:14px;width:100%;padding:9px;background:rgba(255,100,100,.08);border:1px solid rgba(255,100,100,.35);color:#ff9b9b;border-radius:4px;cursor:pointer;';
     const error = document.createElement('div');
     error.style.cssText = 'display:none;margin-top:8px;padding:7px 9px;border-radius:4px;background:rgba(255,90,90,.12);border:1px solid rgba(255,110,110,.4);color:#ffc4c4;font-size:.85em;';
@@ -2147,28 +3313,20 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled) {
             if (!file)
                 return;
             try {
-                browse.textContent = 'Processing...';
+                browse.textContent = 'Сжимаю…';
                 browse.setAttribute('disabled', 'true');
                 const encoded = await compressLocalImage(file);
                 writeLocalImage(path, encoded);
                 if (current)
                     onIntent({ type: 'image.set', target, value: '' });
-                const editButton = root.querySelector('.img-edit-btn[data-save-root="' + (target.kind === 'world-map' ? 'World' : target.kind === 'player-avatar' ? 'Mainchar' : 'Familiar') + '"]' + (target.kind === 'familiar-avatar' ? '[data-ffmvu-familiar-id="' + CSS.escape(target.id) + '"]' : ''));
-                const image = editButton?.closest('.img-wrapper')?.querySelector('img[data-bind-img]') ?? null;
-                if (image) {
-                    image.src = encoded;
-                    image.style.display = 'block';
-                    const placeholder = image.closest('.img-wrapper')?.querySelector('.ff25-avatar-placeholder');
-                    if (placeholder)
-                        placeholder.style.display = 'none';
-                }
+                onLocalImage();
                 dismiss();
             }
             catch (failure) {
                 showError(String(failure).includes('LOCAL_IMAGE_STORAGE_FAILED')
                     ? 'Не хватило места в хранилище браузера. Используй ссылку или удали старые локальные картинки.'
                     : 'Не удалось обработать картинку: ' + String(failure));
-                browse.textContent = '📂 Browse Local File';
+                browse.textContent = '📂 Выбрать файл';
                 browse.removeAttribute('disabled');
             }
         });
@@ -2183,7 +3341,7 @@ function openImageEditor(root, state, target, onIntent, mutationDisabled) {
         dismiss(); });
     urlInput.focus();
 }
-function wireImages(root, state, onIntent, mutationDisabled, onUnsupported) {
+function wireImages(root, state, onIntent, mutationDisabled, onUnsupported, onLocalImage) {
     root.querySelectorAll('img[data-bind-img]').forEach(image => {
         image.removeAttribute('onclick');
         if (image.dataset.ffmvuImageViewBound !== '1') {
@@ -2220,662 +3378,9 @@ function wireImages(root, state, onIntent, mutationDisabled, onUnsupported) {
             event.stopPropagation();
             if (mutationDisabled)
                 return;
-            openImageEditor(root, state, target, onIntent, mutationDisabled);
+            openImageEditor(root, state, target, onIntent, mutationDisabled, onLocalImage);
         });
     });
-}
-function wireCheckboxes(root, onIntent, mutationDisabled) {
-    root.querySelectorAll('.ar-checkbox-input').forEach(input => {
-        const familiarId = input.dataset.ffmvuFamiliarId;
-        const field = input.getAttribute('data-save-leaf');
-        if (!familiarId || (field !== 'Is_present' && field !== 'Is_in_battle_team'))
-            return;
-        input.disabled = mutationDisabled;
-        if (input.dataset.ffmvuCheckboxBound === '1')
-            return;
-        input.dataset.ffmvuCheckboxBound = '1';
-        input.addEventListener('change', () => {
-            onIntent({ type: 'familiar.flag.set', familiarId, field, value: input.checked });
-        });
-    });
-}
-function wireCollapsibles(root) {
-    root.querySelectorAll('.list-collapse-header').forEach(header => {
-        if (header.dataset.ffmvuBound === '1')
-            return;
-        header.dataset.ffmvuBound = '1';
-        header.addEventListener('click', () => {
-            const body = header.nextElementSibling;
-            const arrow = header.querySelector('.list-collapse-arrow');
-            if (!body)
-                return;
-            const hidden = body.style.display === 'none';
-            body.style.display = hidden ? '' : 'none';
-            if (arrow)
-                arrow.textContent = hidden ? '▼' : '▶';
-        });
-    });
-}
-/** Prefer the record's display name; otherwise make the storage key readable. */
-function humanTitle(item, key) {
-    const named = statusText(item.Name ?? item.name ?? item.DisplayName ?? item.Title, '').trim();
-    return named || key.replace(/_+/g, ' ').trim();
-}
-function renderList(shadow, container, rawData, owner, options) {
-    const listType = container.getAttribute('data-list-type') || 'simple';
-    const listFullPath = container.getAttribute('data-bind-list-fullpath') || '';
-    const editableKind = container.getAttribute('data-allow-edit') === '1' && listFullPath === 'Mainchar.Skills' ? 'skill' :
-        container.getAttribute('data-allow-edit') === '1' && listFullPath === 'Mainchar.Talents' ? 'talent' :
-            null;
-    const worldCalcSection = container.getAttribute('data-allow-edit') === '1' && listFullPath === 'World_Calc.Factions' ? 'Factions' :
-        container.getAttribute('data-allow-edit') === '1' && listFullPath === 'World_Calc.Locations' ? 'Locations' :
-            container.getAttribute('data-allow-edit') === '1' && listFullPath === 'World_Calc.Ruins' ? 'Ruins' :
-                container.getAttribute('data-allow-edit') === '1' && listFullPath === 'World_Calc.Events' ? 'Events' :
-                    null;
-    const realEstateContainer = container.getAttribute('data-allow-edit') === '1' && listFullPath === 'Mainchar.Real_estate';
-    const templateId = listType === 'inventory' ? 'tmpl-inventory' :
-        listType === 'equipment-action' ? 'tmpl-equipment-action' :
-            listType === 'quest' ? 'tmpl-quest' :
-                listType === 'grid' ? 'tmpl-grid' :
-                    'tmpl-simple';
-    const template = shadow.getElementById(templateId);
-    if (!template)
-        return;
-    const data = asRecord(legacyTupleValue(rawData));
-    const entries = Object.entries(data).filter(([key]) => !['$meta', '$key', 'template'].includes(key));
-    container.replaceChildren();
-    container.className = listType === 'inventory' ? 'list-inventory-view' : listType === 'grid' ? 'list-grid-view' : '';
-    if (!entries.length) {
-        const empty = document.createElement('div');
-        empty.textContent = EMPTY_TEXT[listType] || 'None';
-        empty.style.cssText = listType === 'inventory' || listType === 'grid'
-            ? 'grid-column:1/-1;text-align:center;color:var(--text-secondary);'
-            : 'text-align:center;color:var(--text-secondary);padding:10px;';
-        container.appendChild(empty);
-        return;
-    }
-    const pageSize = 5;
-    const paged = listType !== 'inventory' && listType !== 'grid' && entries.length > pageSize;
-    let page = 0;
-    const draw = () => {
-        container.replaceChildren();
-        const visible = paged ? entries.slice(page * pageSize, page * pageSize + pageSize) : entries;
-        for (const [key, raw] of visible) {
-            const realEstateSection = realEstateContainer && ['Estates', 'Buildings', 'Assets'].includes(key)
-                ? key
-                : null;
-            const fragment = template.content.cloneNode(true);
-            const itemRecord = record(legacyTupleValue(raw));
-            const title = humanTitle(itemRecord, key);
-            const desc = describe(raw);
-            const qtyValue = itemRecord.Qty ?? itemRecord.qty;
-            const qty = qtyValue !== undefined && Number(qtyValue) >= 1 ? 'x' + String(qtyValue) : '';
-            setSlot(fragment, 'title', title);
-            setSlot(fragment, 'name', title);
-            if (listType === 'inventory') {
-                const hiddenDesc = fragment.querySelector('[data-slot="desc"]');
-                if (hiddenDesc) {
-                    hiddenDesc.textContent = desc;
-                    hiddenDesc.style.display = 'none';
-                }
-            }
-            else {
-                setSlot(fragment, 'desc', desc);
-            }
-            setSlot(fragment, 'qty', qty);
-            setSlot(fragment, 'difficulty', statusText(itemRecord.Difficulty ?? itemRecord.difficulty, ''));
-            setSlot(fragment, 'reward-text', statusText(itemRecord.Reward ?? itemRecord.reward, ''));
-            setSlot(fragment, 'status', statusText(itemRecord.Status ?? itemRecord.status, ''));
-            setSlot(fragment, 'LastUpdated', statusText(itemRecord.LastUpdated, ''));
-            const rootElement = fragment.firstElementChild;
-            if (rootElement) {
-                rootElement.style.cursor = 'pointer';
-                rootElement.addEventListener('click', () => {
-                    if (editableKind === 'skill') {
-                        showDetail(shadow, title, raw, {
-                            mutationDisabled: options.mutationDisabled,
-                            onSave: fields => options.onIntent({ type: 'skill.update', skillKey: key, fields }),
-                        });
-                    }
-                    else if (editableKind === 'talent') {
-                        showDetail(shadow, title, raw, {
-                            mutationDisabled: options.mutationDisabled,
-                            onSave: fields => options.onIntent({ type: 'talent.update', talentKey: key, fields }),
-                        });
-                    }
-                    else if (worldCalcSection) {
-                        showDetail(shadow, title, raw, {
-                            mutationDisabled: options.mutationDisabled,
-                            onSave: fields => options.onIntent({ type: 'worldcalc.update', section: worldCalcSection, itemKey: key, fields }),
-                        });
-                    }
-                    else if (realEstateSection) {
-                        showDetail(shadow, title, raw, {
-                            mutationDisabled: options.mutationDisabled,
-                            onSave: fields => options.onIntent({ type: 'realestate.update', section: realEstateSection, fields }),
-                        });
-                    }
-                    else {
-                        showDetail(shadow, title, raw);
-                    }
-                });
-            }
-            const allowDelete = container.getAttribute('data-allow-delete') === '1';
-            const deleteButton = fragment.querySelector('.list-delete-btn:not(.action-delete-btn)');
-            if (deleteButton) {
-                if (!allowDelete)
-                    deleteButton.style.display = 'none';
-                else
-                    deleteButton.addEventListener('click', event => {
-                        event.stopPropagation();
-                        if (options.mutationDisabled)
-                            return;
-                        if (editableKind === 'skill') {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'skill.delete', skillKey: key });
-                            return;
-                        }
-                        if (editableKind === 'talent') {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'talent.delete', talentKey: key });
-                            return;
-                        }
-                        if (worldCalcSection) {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'worldcalc.delete', section: worldCalcSection, itemKey: key });
-                            return;
-                        }
-                        if (realEstateSection) {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'realestate.clear', section: realEstateSection });
-                            return;
-                        }
-                        if (listType === 'inventory' && owner) {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'inventory.delete', owner, itemKey: key });
-                            return;
-                        }
-                        const legacyDeletePath = statusLegacyDeletePath(owner, container.getAttribute('data-bind-list') || '', key);
-                        if (legacyDeletePath) {
-                            if (window.confirm('Удалить «' + title + '»?'))
-                                options.onIntent({ type: 'variable.delete', path: legacyDeletePath });
-                            return;
-                        }
-                        options.onUnsupported('Delete/edit for ' + listType + ' is still waiting for its typed StateService intent.');
-                    });
-            }
-            const menuButton = fragment.querySelector('.item-menu-btn');
-            const actionMenu = fragment.querySelector('.item-action-menu');
-            const equipButton = fragment.querySelector('.action-equip-btn');
-            const actionDelete = fragment.querySelector('.action-delete-btn');
-            if (menuButton && actionMenu && owner) {
-                const item = statusItems({ [key]: raw })[0];
-                menuButton.textContent = item?.equippable ? '⚔' : '⋮';
-                menuButton.title = item?.equippable ? 'Equip / Actions' : 'Actions';
-                menuButton.addEventListener('click', event => {
-                    event.stopPropagation();
-                    const open = actionMenu.style.display !== 'block';
-                    shadow.querySelectorAll('.item-action-menu').forEach(menu => { menu.style.display = 'none'; });
-                    actionMenu.style.display = open ? 'block' : 'none';
-                });
-                actionMenu.addEventListener('click', event => event.stopPropagation());
-                if (equipButton) {
-                    equipButton.style.display = item?.equippable ? 'block' : 'none';
-                    equipButton.disabled = options.mutationDisabled;
-                    equipButton.addEventListener('click', event => {
-                        event.stopPropagation();
-                        actionMenu.style.display = 'none';
-                        showEquipTarget(shadow, options.state, owner, key, options.onIntent);
-                    });
-                }
-                if (actionDelete) {
-                    actionDelete.style.display = allowDelete ? 'block' : 'none';
-                    actionDelete.disabled = options.mutationDisabled;
-                    actionDelete.addEventListener('click', event => {
-                        event.stopPropagation();
-                        actionMenu.style.display = 'none';
-                        if (allowDelete && window.confirm('Удалить «' + title + '»?'))
-                            options.onIntent({ type: 'inventory.delete', owner, itemKey: key });
-                    });
-                }
-            }
-            const unequip = fragment.querySelector('.unequip-btn');
-            if (unequip && owner) {
-                unequip.disabled = options.mutationDisabled;
-                unequip.addEventListener('click', event => {
-                    event.stopPropagation();
-                    options.onIntent({ type: 'equipment.unequip', owner, equipmentKey: key });
-                });
-            }
-            fragment.querySelectorAll('[data-slot="reward"]').forEach(element => {
-                if (statusText(itemRecord.Reward ?? itemRecord.reward, ''))
-                    element.style.display = 'block';
-            });
-            fragment.querySelectorAll('[data-slot="status-row"]').forEach(element => {
-                if (statusText(itemRecord.Status ?? itemRecord.status, ''))
-                    element.style.display = 'block';
-            });
-            fragment.querySelectorAll('[data-slot="last-updated-row"]').forEach(element => {
-                if (statusText(itemRecord.LastUpdated, ''))
-                    element.style.display = 'block';
-            });
-            container.appendChild(fragment);
-        }
-        if (paged) {
-            const bar = document.createElement('div');
-            bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:8px 4px;margin-top:8px;border-top:1px solid rgba(255,255,255,.1);';
-            const prev = document.createElement('button');
-            const next = document.createElement('button');
-            const info = document.createElement('span');
-            prev.textContent = '<';
-            next.textContent = '>';
-            info.textContent = String(page + 1) + ' / ' + String(Math.ceil(entries.length / pageSize));
-            info.style.cssText = 'color:var(--text-secondary);font-size:.85em;';
-            for (const button of [prev, next])
-                button.style.cssText = 'background:rgba(0,229,255,.1);border:1px solid rgba(0,229,255,.3);color:#00e5ff;padding:4px 12px;border-radius:4px;cursor:pointer;font-size:1em;min-width:36px;';
-            prev.disabled = page === 0;
-            next.disabled = page >= Math.ceil(entries.length / pageSize) - 1;
-            prev.addEventListener('click', event => { event.stopPropagation(); if (page > 0) {
-                page -= 1;
-                draw();
-            } });
-            next.addEventListener('click', event => { event.stopPropagation(); if (!next.disabled) {
-                page += 1;
-                draw();
-            } });
-            bar.append(prev, info, next);
-            container.appendChild(bar);
-        }
-    };
-    draw();
-}
-function renderNestedLists(shadow, root, data, owner, options) {
-    root.querySelectorAll('[data-bind-list]').forEach(container => {
-        const path = container.getAttribute('data-bind-list');
-        if (!path)
-            return;
-        renderList(shadow, container, getPath(data, path), owner, options);
-    });
-    wireCollapsibles(root);
-}
-function instantiateRecordBlock(shadow, containerId, data, owner, options) {
-    const container = shadow.getElementById(containerId);
-    if (!container)
-        return;
-    const templateId = container.getAttribute('data-template');
-    const template = templateId ? shadow.getElementById(templateId) : null;
-    if (!template)
-        return;
-    container.replaceChildren();
-    const wrapper = document.createElement('div');
-    wrapper.style.display = 'contents';
-    wrapper.appendChild(template.content.cloneNode(true));
-    container.appendChild(wrapper);
-    bindValues(wrapper, data);
-    renderNestedLists(shadow, wrapper, data, owner, options);
-    wireCheckboxes(wrapper, options.onIntent, options.mutationDisabled);
-}
-function familiarIdentity(state, id, member) {
-    const explicit = statusText(member.Identity, '');
-    if (explicit)
-        return explicit;
-    const key = id.trim().toLowerCase();
-    const name = familiarDisplayName(member, id).toLowerCase();
-    for (const [npcId, rawNpc] of Object.entries(asRecord(state.Narrative.NPCs))) {
-        if (!isRecord(rawNpc))
-            continue;
-        const display = statusText(rawNpc.DisplayName ?? rawNpc.Name, '').trim().toLowerCase();
-        const aliases = Array.isArray(rawNpc.Aliases) ? rawNpc.Aliases.map(value => String(value).trim().toLowerCase()) : [];
-        if ((key && (display === key || aliases.includes(key))) || (name && (display === name || aliases.includes(name))))
-            return npcId;
-    }
-    return '—';
-}
-function familiarGroupWrapper(root, title) {
-    const target = title.trim().toLowerCase();
-    for (const header of Array.from(root.querySelectorAll('.grid-group-header'))) {
-        if ((header.textContent || '').trim().toLowerCase() !== target)
-            continue;
-        return header.closest('.prop-row-wrapper');
-    }
-    return null;
-}
-function removeLegacyFamiliarProfileRows(root) {
-    for (const path of [
-        'Familiar.Hair_Style', 'Familiar.Personality', 'Familiar.Physical_Features',
-        'Familiar.ExSkill', 'Familiar.Bio', 'Familiar.Biography', 'Familiar.Secret',
-    ]) {
-        const bound = root.querySelector('[data-bind-fullpath="' + path + '"]');
-        bound?.closest('.prop-row-wrapper')?.remove();
-    }
-    for (const header of Array.from(root.querySelectorAll('.nested-section-header'))) {
-        if ((header.textContent || '').trim().toLowerCase() === 'biography') {
-            header.closest('.prop-row-wrapper')?.remove();
-        }
-    }
-}
-function renderFamiliarPhysiology(member) {
-    const box = document.createElement('section');
-    box.className = 'ffmvu-familiar-aux-box';
-    const title = document.createElement('div');
-    title.className = 'ffmvu-familiar-mini-title';
-    title.textContent = 'Physiology';
-    const grid = document.createElement('div');
-    grid.className = 'ffmvu-familiar-phys-grid';
-    const specs = [
-        ['Hunger', 'Physiology.Hunger', 'bar-orange'],
-        ['Thirst', 'Physiology.Thirst', 'bar-blue'],
-        ['Bladder', 'Physiology.Bladder', 'bar-yellow'],
-        ['Arousal', 'Physiology.Arousal', 'bar-pink'],
-    ];
-    for (const [label, path, colorClass] of specs) {
-        const value = numberAt(member, path);
-        const item = document.createElement('div');
-        item.className = 'ffmvu-familiar-phys-item';
-        const head = document.createElement('div');
-        head.className = 'ffmvu-familiar-phys-head';
-        const key = document.createElement('span');
-        key.textContent = label;
-        const shown = document.createElement('strong');
-        shown.textContent = shownNumber(value);
-        head.append(key, shown);
-        const track = document.createElement('div');
-        track.className = 'stat-bar-track';
-        const fill = document.createElement('div');
-        fill.className = 'stat-bar-fill ' + colorClass;
-        fill.style.width = Math.max(0, Math.min(100, (value ?? 0) * 10)) + '%';
-        track.appendChild(fill);
-        item.append(head, track);
-        grid.appendChild(item);
-    }
-    box.append(title, grid);
-    return box;
-}
-function prepareFamiliarLayout(root, member) {
-    removeLegacyFamiliarProfileRows(root);
-    const direct = Array.from(root.children);
-    const portrait = direct[0];
-    const basic = direct[1];
-    root.classList.add('ffmvu-familiar-sheet');
-    portrait?.classList.add('ffmvu-familiar-portrait-col');
-    portrait?.querySelector('.grid-group-header')?.remove();
-    basic?.classList.add('ffmvu-familiar-basic-col');
-    const basicContent = basic?.querySelector(':scope > .grid-group-card > .grid-group-content');
-    if (!basicContent)
-        return;
-    let section = '';
-    for (const row of Array.from(basicContent.children)) {
-        const heading = row.querySelector('.nested-section-header');
-        if (heading && !row.querySelector('.grid-group-card')) {
-            section = (heading.textContent || '').trim().toLowerCase();
-            row.classList.add('ffmvu-familiar-section');
-        }
-        else if (row.querySelector(':scope > .prop-row,:scope > .stat-bar-box')) {
-            row.classList.add('ffmvu-familiar-field');
-            if (section === 'combat stats')
-                row.classList.add('ffmvu-familiar-combat');
-        }
-    }
-    const combatHeader = Array.from(basicContent.querySelectorAll('.nested-section-header'))
-        .find(header => (header.textContent || '').trim().toLowerCase() === 'combat stats');
-    const combatWrapper = combatHeader?.closest('.prop-row-wrapper') ?? null;
-    const auxWrapper = document.createElement('div');
-    auxWrapper.className = 'prop-row-wrapper ffmvu-familiar-aux-wrap';
-    auxWrapper.style.width = '100%';
-    const aux = document.createElement('div');
-    aux.className = 'ffmvu-familiar-aux';
-    const familiarBox = document.createElement('section');
-    familiarBox.className = 'ffmvu-familiar-aux-box';
-    const familiarTitle = document.createElement('div');
-    familiarTitle.className = 'ffmvu-familiar-mini-title';
-    familiarTitle.textContent = 'Familiar';
-    const familiarFields = document.createElement('div');
-    familiarFields.className = 'ffmvu-familiar-fields';
-    const fieldPaths = [
-        'Familiar.Is_present', 'Familiar.Is_in_battle_team', 'Familiar.Familiar_Status',
-        'Familiar.Identity', 'Familiar.Location',
-    ];
-    fieldPaths.forEach((fieldPath, index) => {
-        const row = basicContent.querySelector('[data-bind-fullpath="' + fieldPath + '"]')
-            ?.closest('.prop-row-wrapper');
-        if (!row)
-            return;
-        row.style.width = index < 2 ? '49%' : '100%';
-        familiarFields.appendChild(row);
-    });
-    familiarBox.append(familiarTitle, familiarFields);
-    aux.append(familiarBox, renderFamiliarPhysiology(member));
-    auxWrapper.appendChild(aux);
-    if (combatWrapper)
-        basicContent.insertBefore(auxWrapper, combatWrapper);
-    else
-        basicContent.appendChild(auxWrapper);
-}
-function renderFamiliarInterior(member, familiarId, options) {
-    const wrapper = document.createElement('div');
-    wrapper.className = 'prop-row-wrapper ffmvu-familiar-full';
-    wrapper.style.width = '100%';
-    const card = document.createElement('div');
-    card.className = 'grid-group-card';
-    const heading = document.createElement('div');
-    heading.className = 'grid-group-header';
-    heading.textContent = 'Familiar Interior';
-    const panel = document.createElement('div');
-    panel.className = 'ffmvu-familiar-interior';
-    const addRow = (labelText, content) => {
-        const row = document.createElement('div');
-        row.className = 'ffmvu-interior-row';
-        const label = document.createElement('div');
-        label.className = 'ffmvu-interior-label';
-        label.textContent = labelText;
-        row.append(label, content);
-        panel.appendChild(row);
-    };
-    const collection = (title, domain) => {
-        const stack = document.createElement('div');
-        stack.className = 'ffmvu-interior-stack';
-        const entries = Object.entries(record(member[domain]));
-        if (!entries.length) {
-            const empty = document.createElement('div');
-            empty.className = 'ffmvu-interior-text';
-            empty.textContent = '—';
-            stack.appendChild(empty);
-            addRow(title, stack);
-            return;
-        }
-        for (const [key, raw] of entries) {
-            const entry = record(raw);
-            const line = document.createElement('div');
-            line.className = 'ffmvu-interior-entry';
-            const entryText = document.createElement('div');
-            entryText.className = 'ffmvu-interior-text';
-            entryText.textContent = domain === 'InnerThreads'
-                ? [statusText(entry.Subject, ''), statusText(entry.Stance, ''), statusText(entry.Tension, '')].filter(Boolean).join(' · ') || key
-                : [statusText(entry.State, key), statusText(entry.Severity, '')].filter(Boolean).join(' · ');
-            const edit = document.createElement('button');
-            edit.type = 'button';
-            edit.className = 'ffmvu-interior-action';
-            edit.textContent = 'Edit';
-            edit.disabled = options.mutationDisabled;
-            edit.addEventListener('click', () => {
-                const next = window.prompt('Edit ' + title + ' entry as JSON:', JSON.stringify(entry, null, 2));
-                if (next === null)
-                    return;
-                try {
-                    options.onIntent({ type: 'variable.set', path: ['Familiar', familiarId, domain, key], value: JSON.parse(next) });
-                }
-                catch {
-                    window.alert('Expected valid JSON.');
-                }
-            });
-            const resolve = document.createElement('button');
-            resolve.type = 'button';
-            resolve.className = 'ffmvu-interior-action';
-            resolve.textContent = 'Resolve';
-            resolve.disabled = options.mutationDisabled;
-            resolve.addEventListener('click', () => {
-                if (window.confirm('Resolve ' + key + '?'))
-                    options.onIntent({ type: 'variable.delete', path: ['Familiar', familiarId, domain, key] });
-            });
-            line.append(entryText, edit, resolve);
-            stack.appendChild(line);
-        }
-        addRow(title, stack);
-    };
-    collection('Conditions', 'Conditions');
-    collection('Mental states', 'MentalStates');
-    collection('Inner threads', 'InnerThreads');
-    const agenda = record(member.Agenda);
-    const agendaStack = document.createElement('div');
-    agendaStack.className = 'ffmvu-interior-stack';
-    const agendaLine = document.createElement('div');
-    agendaLine.className = 'ffmvu-interior-entry';
-    const agendaText = document.createElement('div');
-    agendaText.className = 'ffmvu-interior-text';
-    agendaText.textContent = statusText(agenda.CurrentGoal ?? agenda.NextAction, '—');
-    agendaLine.appendChild(agendaText);
-    if (Object.keys(agenda).length) {
-        const edit = document.createElement('button');
-        edit.type = 'button';
-        edit.className = 'ffmvu-interior-action';
-        edit.textContent = 'Edit';
-        edit.disabled = options.mutationDisabled;
-        edit.addEventListener('click', () => {
-            const next = window.prompt('Edit Agenda as JSON:', JSON.stringify(agenda, null, 2));
-            if (next === null)
-                return;
-            try {
-                options.onIntent({ type: 'variable.set', path: ['Familiar', familiarId, 'Agenda'], value: JSON.parse(next) });
-            }
-            catch {
-                window.alert('Expected valid JSON.');
-            }
-        });
-        const resolve = document.createElement('button');
-        resolve.type = 'button';
-        resolve.className = 'ffmvu-interior-action';
-        resolve.textContent = 'Resolve';
-        resolve.disabled = options.mutationDisabled;
-        resolve.addEventListener('click', () => options.onIntent({ type: 'variable.set', path: ['Familiar', familiarId, 'Agenda'], value: { Status: 'resolved' } }));
-        agendaLine.append(edit, resolve);
-    }
-    agendaStack.appendChild(agendaLine);
-    addRow('Agenda', agendaStack);
-    const secret = document.createElement('div');
-    secret.className = (statusNumber(member.Affection) ?? 0) >= 90 ? 'ffmvu-interior-text' : 'ffmvu-interior-text ffmvu-interior-lock';
-    secret.textContent = (statusNumber(member.Affection) ?? 0) >= 90 ? statusText(member.Secret, '—') : 'Requires 90% Affection';
-    addRow('Secret', secret);
-    card.append(heading, panel);
-    wrapper.appendChild(card);
-    return wrapper;
-}
-function renderFamiliars(shadow, options) {
-    const container = shadow.getElementById('blk-blk-1770140160072');
-    const template = shadow.getElementById('tpl-blk-blk-1770140160072');
-    if (!container || !template)
-        return;
-    const entries = Object.entries(asRecord(options.state.Familiar)).filter(([, value]) => isRecord(value));
-    container.replaceChildren();
-    if (!entries.length) {
-        const empty = document.createElement('div');
-        empty.style.cssText = 'width:100%;text-align:center;padding:10px;color:#666;';
-        empty.textContent = 'No Data';
-        container.appendChild(empty);
-        return;
-    }
-    let page = 0;
-    const pageSize = 5;
-    const pageCount = Math.max(1, Math.ceil(entries.length / pageSize));
-    const draw = () => {
-        container.replaceChildren();
-        const addPager = (position) => {
-            const bar = document.createElement('div');
-            bar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:6px 4px;width:100%;flex-basis:100%;flex-shrink:0;box-sizing:border-box;'
-                + (position === 'top' ? 'margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,.1);' : 'margin-top:8px;border-top:1px solid rgba(255,255,255,.1);');
-            const prev = document.createElement('button');
-            const next = document.createElement('button');
-            const select = document.createElement('select');
-            const info = document.createElement('span');
-            prev.textContent = '<';
-            next.textContent = '>';
-            prev.disabled = page === 0;
-            next.disabled = page >= pageCount - 1;
-            for (const button of [prev, next])
-                button.style.cssText = 'background:transparent;border:1px solid rgba(0,229,255,.5);color:#00e5ff;width:30px;height:30px;border-radius:4px;cursor:pointer;font-weight:bold;';
-            info.textContent = String(page + 1) + ' / ' + String(pageCount);
-            info.style.cssText = 'font-size:.9em;color:#aaa;';
-            prev.addEventListener('click', () => { if (page > 0) {
-                page -= 1;
-                draw();
-            } });
-            next.addEventListener('click', () => { if (page < pageCount - 1) {
-                page += 1;
-                draw();
-            } });
-            bar.appendChild(prev);
-            if (position === 'top') {
-                for (let index = 0; index < entries.length; index += 1) {
-                    const [id, raw] = entries[index];
-                    const option = document.createElement('option');
-                    option.value = String(index);
-                    option.textContent = familiarDisplayName(raw, id);
-                    if (index === page * pageSize)
-                        option.selected = true;
-                    select.appendChild(option);
-                }
-                select.addEventListener('change', () => { page = Math.floor(Number(select.value) / pageSize); draw(); });
-                bar.appendChild(select);
-            }
-            bar.append(info, next);
-            container.appendChild(bar);
-        };
-        addPager('top');
-        const start = page * pageSize;
-        for (const [id, raw] of entries.slice(start, start + pageSize)) {
-            const member = raw;
-            const anchor = document.createElement('div');
-            anchor.style.cssText = 'height:0;margin:0;padding:0;width:100%;flex-basis:100%;flex-shrink:0;';
-            container.appendChild(anchor);
-            const wrapper = document.createElement('div');
-            wrapper.appendChild(template.content.cloneNode(true));
-            container.appendChild(wrapper);
-            bindValues(wrapper, member);
-            wrapper.querySelectorAll('[data-bind-val="Name"]').forEach(element => { element.textContent = familiarDisplayName(member, id); });
-            const identity = wrapper.querySelector('[data-bind-val="Identity"]');
-            if (identity)
-                identity.textContent = familiarIdentity(options.state, id, member);
-            const secret = wrapper.querySelector('[data-bind-val="Secret"]');
-            if (secret)
-                secret.textContent = (statusNumber(member.Affection) ?? 0) >= 90 ? statusText(member.Secret, '') : 'Require 90% Affection';
-            const corePoints = wrapper.querySelector('[data-bind-val="Core-points"]');
-            if (corePoints && (statusNumber(member['Core-points']) ?? 0) > 0) {
-                corePoints.style.color = 'red';
-                corePoints.style.fontWeight = 'bold';
-            }
-            prepareFamiliarLayout(wrapper, member);
-            renderNestedLists(shadow, wrapper, member, { kind: 'familiar', id }, options);
-            const inventory = familiarGroupWrapper(wrapper, 'Inventory');
-            const equipment = familiarGroupWrapper(wrapper, 'Equipments');
-            const interior = renderFamiliarInterior(member, id, options);
-            wrapper.appendChild(interior);
-            if (inventory) {
-                inventory.classList.add('ffmvu-familiar-full');
-                inventory.style.width = '100%';
-                wrapper.appendChild(inventory);
-            }
-            if (equipment) {
-                equipment.classList.add('ffmvu-familiar-full');
-                equipment.style.width = '100%';
-                wrapper.appendChild(equipment);
-            }
-            wrapper.querySelectorAll('.img-edit-btn[data-save-root="Familiar"]').forEach(button => { button.dataset.ffmvuFamiliarId = id; });
-            wrapper.querySelectorAll('.ar-checkbox-input').forEach(input => { input.dataset.ffmvuFamiliarId = id; });
-            wireCheckboxes(wrapper, options.onIntent, options.mutationDisabled);
-        }
-        if (pageCount > 1)
-            addPager('bottom');
-    };
-    draw();
 }
 function renderWardrobe(shadow, options) {
     const tabs = shadow.getElementById('outfit-owner-tabs');
@@ -2961,154 +3466,10 @@ function renderWardrobe(shadow, options) {
     };
     draw();
 }
-function renderFfState(shadow, state) {
-    const root = shadow.getElementById('ffsm-root');
-    const search = shadow.getElementById('ffsm-search');
-    if (!root || !search)
-        return;
-    root.replaceChildren();
-    const primitive = (value) => value === null || value === undefined || typeof value !== 'object';
-    const label = (value) => {
-        if (value === null)
-            return 'null';
-        if (value === undefined)
-            return '—';
-        if (typeof value === 'boolean')
-            return value ? 'true' : 'false';
-        if (Array.isArray(value) && value.length === 2 && typeof value[1] === 'string')
-            return String(value[0]);
-        if (Array.isArray(value))
-            return value.every(primitive) ? value.map(label).join(', ') : '[' + value.length + ']';
-        if (isRecord(value))
-            return '{' + Object.keys(value).length + '}';
-        return String(value);
-    };
-    const visibleEntries = (value, path) => {
-        const entries = Array.isArray(value)
-            ? value.map((child, index) => [String(index), child])
-            : Object.entries(record(value));
-        return entries.filter(([key]) => !isStatePathHiddenFromUi([...path, key]));
-    };
-    const count = (value, path = []) => visibleEntries(value, path).length;
-    const rows = (container, value, depth, path) => {
-        if (primitive(value)) {
-            const element = document.createElement('div');
-            element.className = 'ffsm-val';
-            element.textContent = label(value);
-            container.appendChild(element);
-            return;
-        }
-        const entries = visibleEntries(value, path);
-        if (!entries.length) {
-            const empty = document.createElement('div');
-            empty.className = 'ffsm-empty';
-            empty.textContent = 'No data';
-            container.appendChild(empty);
-            return;
-        }
-        for (const [key, item] of entries) {
-            const itemPath = [...path, key];
-            if (primitive(item) || (Array.isArray(item) && item.every(primitive))) {
-                const row = document.createElement('div');
-                row.className = 'ffsm-row';
-                const keyElement = document.createElement('div');
-                keyElement.className = 'ffsm-key';
-                keyElement.textContent = key;
-                const valueElement = document.createElement('div');
-                valueElement.className = 'ffsm-val';
-                valueElement.textContent = label(item);
-                const lower = key.toLowerCase();
-                if (['bond', 'sparks', 'grudge'].includes(lower) && Number.isFinite(Number(item))) {
-                    const bar = document.createElement('div');
-                    bar.className = 'ffsm-relbar';
-                    const fill = document.createElement('div');
-                    fill.className = 'ffsm-relfill';
-                    const n = Number(item);
-                    fill.style.width = Math.max(0, Math.min(100, lower === 'bond' ? (n + 100) / 2 : n)) + '%';
-                    bar.appendChild(fill);
-                    valueElement.appendChild(bar);
-                }
-                row.append(keyElement, valueElement);
-                container.appendChild(row);
-                continue;
-            }
-            const details = document.createElement('details');
-            details.className = 'ffsm-node';
-            details.dataset.uiKey = 'ff:' + JSON.stringify(itemPath);
-            details.open = depth < 1;
-            const summary = document.createElement('summary');
-            summary.textContent = key;
-            const counter = document.createElement('span');
-            counter.className = 'ffsm-count';
-            counter.textContent = String(count(item, itemPath));
-            summary.appendChild(counter);
-            const body = document.createElement('div');
-            body.className = 'ffsm-body';
-            rows(body, item, depth + 1, itemPath);
-            details.append(summary, body);
-            container.appendChild(details);
-        }
-    };
-    const section = (title, value, open, path = []) => {
-        const details = document.createElement('details');
-        details.className = 'ffsm-top';
-        details.dataset.uiKey = 'ffs:' + title;
-        details.open = open;
-        const summary = document.createElement('summary');
-        summary.textContent = title;
-        const counter = document.createElement('span');
-        counter.className = 'ffsm-count';
-        counter.textContent = String(count(value, path));
-        summary.appendChild(counter);
-        const body = document.createElement('div');
-        body.className = 'ffsm-body';
-        rows(body, value, 0, path);
-        details.append(summary, body);
-        root.appendChild(details);
-    };
-    const narrative = state.Narrative;
-    if (!isRecord(narrative)) {
-        const empty = document.createElement('div');
-        empty.className = 'ffsm-empty';
-        empty.textContent = 'Narrative state is not initialized yet.';
-        root.appendChild(empty);
-    }
-    else {
-        section('Scene / Turn', { Version: narrative.Version, Turn: narrative.Turn, NextNpcId: narrative.NextNpcId, Scene: narrative.Scene || {} }, true);
-        section('NPC Registry', narrative.NPCs || {}, true, ['Narrative', 'NPCs']);
-        section('Relationships', narrative.Relationships || {}, true, ['Narrative', 'Relationships']);
-        section('Player Conditions', state.Mainchar.Conditions || {}, false, ['Mainchar', 'Conditions']);
-        section('GM Notes', narrative.GM_Notes || {}, false, ['Narrative', 'GM_Notes']);
-        section('WorldSim', narrative.WorldSim || {}, false, ['Narrative', 'WorldSim']);
-    }
-    const filter = () => {
-        const query = search.value.trim().toLocaleLowerCase('ru');
-        root.querySelectorAll(':scope > .ffsm-top').forEach(sectionElement => {
-            const matches = !query || (sectionElement.textContent || '').toLocaleLowerCase('ru').includes(query);
-            sectionElement.hidden = !matches;
-            if (query && matches && sectionElement instanceof HTMLDetailsElement)
-                sectionElement.open = true;
-        });
-    };
-    search.addEventListener('input', filter);
-    const buttons = shadow.querySelectorAll('#tab-ff-state .ffsm-toolbar .ffsm-btn');
-    buttons[0]?.removeAttribute('onclick');
-    buttons[1]?.removeAttribute('onclick');
-    buttons[0]?.addEventListener('click', () => root.querySelectorAll('details').forEach(details => { details.open = true; }));
-    buttons[1]?.addEventListener('click', () => root.querySelectorAll('details').forEach(details => { details.open = false; }));
-}
 function installVariablesTab(shadow, options) {
-    const nav = shadow.querySelector('.tab-nav');
-    const container = shadow.querySelector('.status-container');
-    if (!nav || !container)
+    const tab = shadow.getElementById('tab-variables');
+    if (!tab)
         return;
-    const button = document.createElement('div');
-    button.className = 'tab-btn';
-    button.textContent = 'Variables';
-    nav.appendChild(button);
-    const tab = document.createElement('div');
-    tab.id = 'tab-variables';
-    tab.className = 'tab-content';
     const layout = document.createElement('div');
     layout.className = 've-snapshot-layout';
     const tools = document.createElement('div');
@@ -3182,27 +3543,35 @@ function installVariablesTab(shadow, options) {
         onIntent: options.onIntent,
     }));
     tab.appendChild(layout);
-    container.appendChild(tab);
 }
-function selectInitialTab(shadow, options) {
-    const select = (tab, notify) => {
-        shadow.querySelectorAll('.tab-content').forEach(element => element.classList.remove('active'));
-        shadow.querySelectorAll('.tab-btn').forEach(element => element.classList.remove('active'));
-        shadow.getElementById(TAB_IDS[tab])?.classList.add('active');
-        const index = TAB_ORDER.indexOf(tab);
-        const button = shadow.querySelectorAll('.tab-nav > .tab-btn')[index];
-        button?.classList.add('active');
-        if (notify)
-            options.onTab(tab);
-    };
-    shadow.querySelectorAll('.tab-nav > .tab-btn').forEach((button, index) => {
-        button.removeAttribute('onclick');
-        const tab = TAB_ORDER[index];
-        if (!tab)
-            return;
-        button.addEventListener('click', () => select(tab, true));
-    });
-    select(options.activeTab, false);
+/** The template's own tab bar and the tabs it no longer has are replaced by `TABS`. */
+function buildTabs(shadow) {
+    const nav = shadow.querySelector('.tab-nav');
+    const container = shadow.querySelector('.status-container');
+    if (!nav || !container)
+        return;
+    const ids = new Set(TABS.map(item => item.id));
+    container.querySelectorAll('.tab-content').forEach(tab => { if (!ids.has(tab.id))
+        tab.remove(); });
+    nav.replaceChildren();
+    for (const { tab, title, id } of TABS) {
+        const button = document.createElement('div');
+        button.className = 'tab-btn';
+        button.dataset.tab = tab;
+        button.textContent = title;
+        nav.appendChild(button);
+        if (shadow.getElementById(id))
+            continue;
+        const content = document.createElement('div');
+        content.id = id;
+        content.className = 'tab-content' + (tab === 'variables' ? '' : ' tk-tab');
+        container.appendChild(content);
+    }
+}
+function selectTab(shadow, tab) {
+    const id = TABS.find(item => item.tab === tab)?.id ?? TABS[0].id;
+    shadow.querySelectorAll('.tab-content').forEach(element => element.classList.toggle('active', element.id === id));
+    shadow.querySelectorAll('.tab-nav > .tab-btn').forEach(element => element.classList.toggle('active', element.dataset.tab === tab));
 }
 export function renderLegacyStatusMenu(options) {
     localImageScope = String(options.chatId ?? '');
@@ -3215,54 +3584,72 @@ export function renderLegacyStatusMenu(options) {
     const body = document.createElement('div');
     body.className = 'status-body';
     body.innerHTML = LEGACY_STATUS_BODY_HTML;
+    // Shared icon shapes stay outside the tabs: inside a hidden tab their gradients would not paint.
+    body.appendChild(ovDefs());
     shadow.append(style, body);
+    buildTabs(shadow);
     installVariablesTab(shadow, options);
-    const overviewTab = shadow.getElementById(TAB_IDS.overview);
-    if (overviewTab) {
-        renderOverview(overviewTab, options.state, {
+    const tabElement = (tab) => shadow.getElementById(TABS.find(item => item.tab === tab).id);
+    const openTab = (tab) => { selectTab(shadow, tab); options.onTab(tab); };
+    const imageFor = (path) => readLocalImage(path) || statusText(getPath(options.state, path), '');
+    const confirmRemove = (title, path) => {
+        if (!options.mutationDisabled && window.confirm('Удалить «' + title + '»?'))
+            options.onIntent({ type: 'variable.delete', path });
+    };
+    const hooks = {
+        state: options.state,
+        mutationDisabled: options.mutationDisabled,
+        ownerId: statusOwnerById(options.state, options.selectedOwnerId).id,
+        selectOwner: ownerId => {
+            hooks.ownerId = ownerId;
+            options.onOwner(ownerId);
+            renderOwnerTabs();
+        },
+        intent: intent => options.onIntent(intent),
+        detail: (title, value, path) => showDetail(shadow, title, value, path && {
             mutationDisabled: options.mutationDisabled,
-            showDetail: (title, value) => showDetail(shadow, title, value),
-            showImage: src => showImage(shadow, src),
-            imageFor: path => readLocalImage(path) || statusText(getPath(options.state, path), ''),
-            deleteQuest: (key, title) => {
-                if (options.mutationDisabled)
+            onSave: fields => {
+                if (!Object.keys(fields).length)
                     return;
-                const path = statusLegacyDeletePath({ kind: 'player' }, 'Quests', key);
-                if (!path) {
-                    options.onUnsupported('Quest delete is not mapped to a typed intent.');
-                    return;
-                }
-                if (window.confirm('Удалить «' + title + '»?'))
-                    options.onIntent({ type: 'variable.delete', path });
+                // A turn may have finished while the form was open: only the edited fields go on top of what is there now.
+                const now = path.reduce((node, key) => isRecord(node) ? node[key] : undefined, options.currentState?.() ?? options.state);
+                options.onIntent({ type: 'variable.set', path, value: { ...(isRecord(now) ? now : isRecord(value) ? value : {}), ...fields } });
             },
-            openFamiliars: () => {
-                shadow.querySelectorAll('.tab-nav > .tab-btn')[TAB_ORDER.indexOf('familiars')]?.click();
-            },
-        });
-    }
+            onRemove: () => confirmRemove(title, path),
+        }),
+        remove: confirmRemove,
+        showImage: src => showImage(shadow, src),
+        imageFor,
+        equip: (ownerId, itemKey) => showEquipTarget(shadow, options.state, statusOwnerById(options.state, ownerId).ref, itemKey, options.onIntent),
+    };
+    /** Familiars, Items and Wardrobe show the same selected owner. */
+    const renderOwnerTabs = () => {
+        renderFamiliarsTab(tabElement('familiars'), hooks);
+        renderItemsTab(tabElement('items'), hooks);
+        renderWardrobe(shadow, { ...options, selectedOwnerId: hooks.ownerId, onOwner: hooks.selectOwner });
+        wireImages(shadow, options.state, options.onIntent, options.mutationDisabled, options.onUnsupported, () => { paintOverview(); renderOwnerTabs(); });
+    };
+    const paintOverview = () => renderOverview(tabElement('overview'), options.state, {
+        mutationDisabled: options.mutationDisabled,
+        showDetail: (title, value) => showDetail(shadow, title, value),
+        showImage: src => showImage(shadow, src),
+        imageFor,
+        deleteQuest: (key, title) => confirmRemove(title, ['Mainchar', 'Quests', key]),
+        openFamiliar: id => { hooks.selectOwner('familiar:' + id); openTab('familiars'); },
+    });
+    paintOverview();
+    renderAttributesTab(tabElement('attributes'), hooks);
+    renderWorldTab(tabElement('world'), hooks);
+    renderPeopleTab(tabElement('people'), hooks);
     shadow.querySelectorAll('[onclick]').forEach(element => element.removeAttribute('onclick'));
     bindValues(shadow, options.state);
-    const player = { kind: 'player' };
-    instantiateRecordBlock(shadow, 'blk-blk-1770135834327', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770046675226', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770136606429', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770136622937', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770203491926', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205452062', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205519586', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205524852', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205528854', options.state.Mainchar, player, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1770205538619', options.state.World, null, options);
-    instantiateRecordBlock(shadow, 'blk-blk-1776467005665', options.state.World_Calc, null, options);
-    renderFamiliars(shadow, options);
-    renderWardrobe(shadow, options);
-    renderFfState(shadow, options.state);
-    wireImages(shadow, options.state, options.onIntent, options.mutationDisabled, options.onUnsupported);
-    wireCollapsibles(shadow);
-    selectInitialTab(shadow, options);
+    renderOwnerTabs();
+    shadow.querySelectorAll('.tab-nav > .tab-btn').forEach(button => {
+        button.addEventListener('click', () => openTab(button.dataset.tab));
+    });
+    selectTab(shadow, options.activeTab);
     const close = shadow.getElementById('detail-close-btn');
     const modal = shadow.getElementById('detail-modal');
-    close?.removeAttribute('onclick');
     close?.addEventListener('click', () => hideDetailModal(modal));
     modal?.addEventListener('click', event => { if (event.target === modal)
         hideDetailModal(modal); });
@@ -3271,24 +3658,6 @@ export function renderLegacyStatusMenu(options) {
 
 // ---- bundled from dist/src/lumi/frontend.js ----
 const PORTABLE_SNAPSHOT_FORMAT_UI = 'FFMVU-Portable-Snapshot-v1';
-const TAB_DEFS = [
-    ['overview', 'Overview'],
-    ['attributes', 'Attributes'],
-    ['familiars', 'Familiars'],
-    ['wardrobe', 'Wardrobe'],
-    ['equipment', 'Equipments'],
-    ['items', 'Items'],
-    ['others', 'Others'],
-    ['ffstate', 'FF State'],
-];
-const CORE_STATS = [
-    ['Strength', 'STR'], ['Agility', 'AGI'], ['Constitution', 'CON'],
-    ['Intelligence', 'INT'], ['Wisdom', 'WIS'], ['Charisma', 'CHA'],
-];
-const COMBAT_STATS = [
-    ['Physical_attack', 'P_ATK'], ['Physical_defense', 'P_DEF'],
-    ['Magic_attack', 'M_ATK'], ['Magic_defense', 'M_DEF'], ['Magic_assist', 'M_AST'],
-];
 function make(tag, className = '', text) {
     const node = document.createElement(tag);
     if (className)
@@ -3305,29 +3674,10 @@ function requestId(prefix) {
     catch { }
     return prefix + '_' + Date.now() + '_' + Math.random().toString(36).slice(2);
 }
-function ownerLabel(owner) {
-    return owner.ref.kind === 'player' ? 'Player · ' + owner.label : owner.label;
-}
-function percent(current, max) {
-    if (current === null || max === null || max <= 0)
-        return 0;
-    return Math.max(0, Math.min(100, (current / max) * 100));
-}
-function valueRecord(value) {
-    return isRecord(value) ? value : {};
-}
-function htmlDetails(record) {
-    const parts = [];
-    for (const key of ['Type', 'Slot', 'Layer', 'Placement', 'Color', 'Material', 'Condition', 'Arrangement', 'Desc']) {
-        const value = record[key];
-        if (value === undefined || value === null || value === '')
-            continue;
-        parts.push(key + ': ' + statusText(value));
-    }
-    return parts.join(' · ');
-}
 const INTENT_LABELS = {
     'outfit.wear': 'Переодеваю',
+    'attribute.spend': 'Трачу очко',
+    'familiar.flag.set': 'Сохраняю отметку',
     'equipment.equip': 'Экипирую',
     'equipment.unequip': 'Снимаю экипировку',
     'inventory.delete': 'Удаляю предмет',
@@ -3341,6 +3691,8 @@ export function humanReason(raw) {
     const text = String(raw ?? '').trim();
     const code = (text.match(/^(?:Error:\s*)?([A-Z][A-Z0-9_]{3,})/) ?? [])[1] ?? '';
     const detail = text.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{3,}:?\s*/, '');
+    if (code === 'GUI_NO_CORE_POINTS')
+        return 'Свободных очков нет.';
     if (code === 'GUI_INTENT_NO_CHANGE')
         return 'Ничего не изменилось.';
     if (/^PORTABLE_SNAPSHOT_(HASH_MISMATCH|STATE_HASH_MISMATCH|PROJECTION_HASH_MISMATCH)$/.test(code))
@@ -3770,8 +4122,6 @@ export function setup(ctx) {
     let busy = false;
     let activeTab = 'overview';
     let selectedOwnerId = 'player';
-    let equipTargetOwnerId = 'player';
-    let ffSearch = '';
     let variablesSearch = '';
     let notice = '';
     let noticeKind = 'info';
@@ -3784,12 +4134,19 @@ export function setup(ctx) {
             clearTimeout(noticeTimer);
         noticeTimer = null;
         if (kind === 'ok' || kind === 'info') {
-            noticeTimer = setTimeout(() => {
+            const delay = kind === 'ok' ? 2500 : 5000;
+            const fade = () => {
+                // Behind an open overlay nobody saw it yet.
+                if (layerIsOpen(legacyShadow())) {
+                    noticeTimer = setTimeout(fade, delay);
+                    return;
+                }
                 if (notice === text) {
                     notice = '';
                     render();
                 }
-            }, kind === 'ok' ? 2500 : 5000);
+            };
+            noticeTimer = setTimeout(fade, delay);
         }
         render();
     }
@@ -4170,40 +4527,10 @@ export function setup(ctx) {
             intent,
         });
     }
-    function ownerSelect(state, selected, onChange) {
-        const select = make('select', 'ffsm-select');
-        for (const owner of statusOwners(state)) {
-            const option = document.createElement('option');
-            option.value = owner.id;
-            option.textContent = ownerLabel(owner);
-            option.selected = owner.id === selected;
-            select.appendChild(option);
-        }
-        select.addEventListener('change', () => onChange(select.value));
-        return select;
-    }
     function card(title) {
         const node = make('div', 'ffsm-card');
         node.appendChild(make('div', 'ffsm-card-title', title));
         return node;
-    }
-    function addRow(parent, label, value) {
-        const row = make('div', 'ffsm-row');
-        row.append(make('div', 'ffsm-label', label), make('div', 'ffsm-value', statusText(value)));
-        parent.appendChild(row);
-    }
-    function statBar(label, currentRaw, maxRaw, kind) {
-        const current = statusNumber(currentRaw);
-        const max = statusNumber(maxRaw);
-        const box = make('div', 'ffsm-statbox');
-        const head = make('div', 'ffsm-stathead');
-        head.append(make('span', '', label), make('span', '', (current ?? '—') + ' / ' + (max ?? '—')));
-        const track = make('div', 'ffsm-track');
-        const fill = make('div', 'ffsm-fill ' + kind);
-        fill.style.width = percent(current, max) + '%';
-        track.appendChild(fill);
-        box.append(head, track);
-        return box;
     }
     function renderHeader(shell) {
         const head = make('div', 'ffsm-head');
@@ -4232,387 +4559,6 @@ export function setup(ctx) {
         shell.appendChild(status);
         if (notice)
             shell.appendChild(noticeElement());
-    }
-    function renderNav(shell) {
-        const nav = make('div', 'ffsm-nav');
-        for (const [id, title] of TAB_DEFS) {
-            const button = make('button', 'ffsm-tab' + (activeTab === id ? ' active' : ''), title);
-            button.dataset.tab = id;
-            button.addEventListener('click', () => {
-                activeTab = id;
-                render();
-            });
-            nav.appendChild(button);
-        }
-        shell.appendChild(nav);
-    }
-    function renderOverview(state) {
-        const content = make('div', 'ffsm-content');
-        const top = make('div', 'ffsm-grid2');
-        const stats = card('Main Stats');
-        stats.append(statBar('HP', state.Mainchar.Hp_curr, state.Mainchar.Hp_max, 'hp'), statBar('MP', state.Mainchar.Mp_curr, state.Mainchar.Mp_max, 'mp'), statBar('ST', state.Mainchar.Sta_curr, state.Mainchar.Sta_max, 'st'));
-        const world = card('World Info');
-        addRow(world, 'Date', state.World.Date);
-        addRow(world, 'Time', state.World.Time);
-        addRow(world, 'Location', state.World.Location);
-        addRow(world, 'Weather', state.World.Weather);
-        const character = card('Character Status');
-        for (const [key, label] of [
-            ['Name', 'Name'], ['Age', 'Age'], ['Gender', 'Gender'], ['Occupation', 'Occupation'],
-            ['Race', 'Race'], ['Level', 'Level'], ['Exp', 'Exp'], ['Core-points', 'Core Point'],
-        ])
-            addRow(character, label, state.Mainchar[key]);
-        addRow(character, 'Conditions', Object.values(valueRecord(state.Mainchar.Conditions)).map(item => statusText(valueRecord(item).State, '')).filter(Boolean).join(' · ') || '—');
-        const avatar = card('Avatar');
-        const image = statusText(state.Mainchar.Image, '');
-        if (image && image !== '—') {
-            const img = make('img', 'ffsm-avatar');
-            img.src = image;
-            img.alt = 'Avatar';
-            img.addEventListener('error', () => {
-                img.replaceWith(make('div', 'ffsm-empty', 'Image could not be loaded.'));
-            });
-            avatar.appendChild(img);
-        }
-        else
-            avatar.appendChild(make('div', 'ffsm-empty', 'No avatar set.'));
-        top.append(stats, world, character, avatar);
-        content.appendChild(top);
-        const hph = statusHphOverview(state);
-        if (hph) {
-            const hphCard = card('Genitalia Info');
-            const metrics = make('div', 'ffsm-hph');
-            const values = [
-                ['BLADDER', hph.bladder, '/ 10'],
-                ['AROUSAL', hph.arousal, '/ 10'],
-                ['ERECTION', hph.erection, '/ 10'],
-                ['SEMEN', hph.semenMl, hph.semenCapacityMl === null ? 'ml' : '/ ' + hph.semenCapacityMl + ' ml'],
-                ['LENGTH', hph.lengthCm, 'cm'],
-                ['GIRTH', hph.girthCm, 'cm'],
-            ];
-            for (const [label, value, suffix] of values) {
-                const metric = make('div', 'ffsm-metric');
-                metric.append(make('div', 'ffsm-metric-label', label), make('div', 'ffsm-metric-value', (value ?? '—') + ' ' + suffix));
-                metrics.appendChild(metric);
-            }
-            hphCard.appendChild(metrics);
-            content.appendChild(hphCard);
-        }
-        const quests = card('Current Quests');
-        const questRows = statusCompactObject(state.Mainchar.Quests, 8);
-        if (!questRows.length)
-            quests.appendChild(make('div', 'ffsm-empty', 'No active quests.'));
-        else
-            for (const [key, value] of questRows)
-                addRow(quests, key, value);
-        content.appendChild(quests);
-        return content;
-    }
-    function renderAttributes(state) {
-        const content = make('div', 'ffsm-content');
-        const grid = make('div', 'ffsm-grid2');
-        const core = card('Base Attributes');
-        for (const [key, label] of CORE_STATS)
-            addRow(core, label, state.Mainchar[key]);
-        const combat = card('Combat Stats');
-        for (const [key, label] of COMBAT_STATS)
-            addRow(combat, label, state.Mainchar[key]);
-        grid.append(core, combat);
-        content.appendChild(grid);
-        const skills = card('Skill List');
-        const rows = statusCompactObject(state.Mainchar.Skills, 100);
-        if (!rows.length)
-            skills.appendChild(make('div', 'ffsm-empty', 'No skills learned.'));
-        else
-            for (const [key, value] of rows)
-                addRow(skills, key, value);
-        content.appendChild(skills);
-        return content;
-    }
-    function renderFamiliars(state) {
-        const content = make('div', 'ffsm-content');
-        const familiarEntries = statusOwners(state).filter(owner => owner.ref.kind === 'familiar');
-        if (!familiarEntries.length) {
-            content.appendChild(make('div', 'ffsm-empty', 'No familiars yet.'));
-            return content;
-        }
-        for (const owner of familiarEntries) {
-            const box = card(owner.label);
-            box.classList.add('ffsm-familiar');
-            const raw = owner.record;
-            const name = make('div', 'ffsm-familiar-name', owner.label);
-            box.appendChild(name);
-            for (const [key, label] of [
-                ['Race', 'Race'], ['Occupation', 'Job'], ['Level', 'Lv'], ['Exp', 'Exp'],
-                ['Location', 'Loc'], ['Affection', 'Affection'], ['Familiar_Status', 'Familiar'],
-                ['Gender', 'Gender'], ['Age', 'Age'], ['Height', 'Height'],
-            ]) {
-                if (raw[key] === undefined)
-                    continue;
-                const row = make('div', 'ffsm-kvmini');
-                row.append(make('span', '', label), make('span', '', statusText(raw[key])));
-                box.appendChild(row);
-            }
-            const counts = make('div', 'ffsm-kvmini');
-            counts.append(make('span', '', 'Inventory / Equipment'), make('span', '', Object.keys(asRecord(raw.Inventory)).length + ' / ' + Object.keys(asRecord(raw.Equipment)).length));
-            box.appendChild(counts);
-            const actions = make('div', 'ffsm-ownerbar');
-            const wardrobe = make('button', 'ffsm-btn ffsm-btn-pink', 'Wardrobe');
-            wardrobe.addEventListener('click', () => {
-                selectedOwnerId = owner.id;
-                activeTab = 'wardrobe';
-                render();
-            });
-            const gear = make('button', 'ffsm-btn', 'Equipment');
-            gear.addEventListener('click', () => {
-                selectedOwnerId = owner.id;
-                activeTab = 'equipment';
-                render();
-            });
-            actions.append(wardrobe, gear);
-            box.appendChild(actions);
-            content.appendChild(box);
-        }
-        return content;
-    }
-    function outfitItem(owner, garment) {
-        const item = make('div', 'ffsm-item');
-        const main = make('div');
-        main.appendChild(make('div', 'ffsm-item-name', garment.name));
-        const badges = make('div', 'ffsm-badges');
-        badges.appendChild(make('span', 'ffsm-badge', garment.slot));
-        main.appendChild(badges);
-        const actions = make('div', 'ffsm-item-actions');
-        const action = make('button', 'ffsm-btn ffsm-btn-pink', garment.worn ? 'Remove' : 'Wear');
-        action.disabled = mutationDisabled();
-        action.addEventListener('click', () => sendIntent({ type: 'outfit.wear', owner: owner.ref, itemKey: garment.key, worn: !garment.worn }));
-        actions.appendChild(action);
-        item.append(main, actions);
-        const details = [garment.look, garment.state].filter(Boolean).join(' · ');
-        if (details)
-            item.appendChild(make('div', 'ffsm-item-detail', details));
-        return item;
-    }
-    function renderWardrobe(state) {
-        const content = make('div', 'ffsm-content');
-        const owners = statusOwners(state);
-        if (!owners.some(owner => owner.id === selectedOwnerId))
-            selectedOwnerId = 'player';
-        const owner = statusOwnerById(state, selectedOwnerId);
-        const ownerBar = make('div', 'ffsm-ownerbar');
-        ownerBar.append(make('span', 'ffsm-label', 'Owner'), ownerSelect(state, selectedOwnerId, id => {
-            selectedOwnerId = id;
-            render();
-        }));
-        content.appendChild(ownerBar);
-        const garments = statusGarments(owner.record.Outfit);
-        const grid = make('div', 'ffsm-grid2');
-        const column = (title, items, emptyText) => {
-            const box = card(title + ' · ' + items.length);
-            const list = make('div', 'ffsm-item-list');
-            if (!items.length)
-                list.appendChild(make('div', 'ffsm-empty', emptyText));
-            for (const garment of items)
-                list.appendChild(outfitItem(owner, garment));
-            box.appendChild(list);
-            return box;
-        };
-        grid.append(column('Worn', garments.filter(item => item.worn), 'Nothing worn.'), column('Wardrobe', garments.filter(item => !item.worn), 'Wardrobe is empty.'));
-        content.appendChild(grid);
-        return content;
-    }
-    function itemNode(state, sourceOwner, item, mode) {
-        const node = make('div', 'ffsm-item');
-        const main = make('div');
-        main.appendChild(make('div', 'ffsm-item-name', item.name + (item.qty !== null ? ' ×' + item.qty : '')));
-        const badges = make('div', 'ffsm-badges');
-        for (const badgeKey of ['Type', 'Slot'])
-            if (item.record[badgeKey])
-                badges.appendChild(make('span', 'ffsm-badge', statusText(item.record[badgeKey])));
-        main.appendChild(badges);
-        const actions = make('div', 'ffsm-item-actions');
-        if (mode === 'equipment') {
-            const unequip = make('button', 'ffsm-btn', 'Unequip');
-            unequip.disabled = mutationDisabled();
-            unequip.addEventListener('click', () => sendIntent({
-                type: 'equipment.unequip',
-                owner: sourceOwner.ref,
-                equipmentKey: item.key,
-            }));
-            actions.appendChild(unequip);
-        }
-        else {
-            if (item.equippable) {
-                const target = statusOwnerById(state, equipTargetOwnerId);
-                const equip = make('button', 'ffsm-btn', 'Equip');
-                equip.title = 'Equip to ' + ownerLabel(target);
-                equip.disabled = mutationDisabled();
-                equip.addEventListener('click', () => sendIntent({
-                    type: 'equipment.equip',
-                    sourceOwner: sourceOwner.ref,
-                    targetOwner: target.ref,
-                    itemKey: item.key,
-                }));
-                actions.appendChild(equip);
-            }
-            const del = make('button', 'ffsm-btn ffsm-btn-danger', 'Delete');
-            del.disabled = mutationDisabled();
-            del.addEventListener('click', () => {
-                if (!window.confirm('Удалить «' + item.name + '»?'))
-                    return;
-                sendIntent({ type: 'inventory.delete', owner: sourceOwner.ref, itemKey: item.key });
-            });
-            actions.appendChild(del);
-        }
-        node.append(main, actions);
-        const details = htmlDetails(item.record);
-        if (details)
-            node.appendChild(make('div', 'ffsm-item-detail', details));
-        return node;
-    }
-    function renderEquipment(state) {
-        const content = make('div', 'ffsm-content');
-        const owners = statusOwners(state);
-        if (!owners.some(owner => owner.id === selectedOwnerId))
-            selectedOwnerId = 'player';
-        if (!owners.some(owner => owner.id === equipTargetOwnerId))
-            equipTargetOwnerId = selectedOwnerId;
-        const owner = statusOwnerById(state, selectedOwnerId);
-        const bar = make('div', 'ffsm-ownerbar');
-        bar.append(make('span', 'ffsm-label', 'Inventory owner'), ownerSelect(state, selectedOwnerId, id => {
-            selectedOwnerId = id;
-            if (!statusOwners(state).some(candidate => candidate.id === equipTargetOwnerId))
-                equipTargetOwnerId = id;
-            render();
-        }), make('span', 'ffsm-label', 'Equip target'), ownerSelect(state, equipTargetOwnerId, id => {
-            equipTargetOwnerId = id;
-            render();
-        }));
-        content.appendChild(bar);
-        const grid = make('div', 'ffsm-grid2');
-        const equippedCard = card('Equipped');
-        const equippedList = make('div', 'ffsm-item-list');
-        const equipped = statusItems(owner.record.Equipment);
-        if (!equipped.length)
-            equippedList.appendChild(make('div', 'ffsm-empty', 'Nothing equipped.'));
-        else
-            for (const item of equipped)
-                equippedList.appendChild(itemNode(state, owner, item, 'equipment'));
-        equippedCard.appendChild(equippedList);
-        const availableCard = card('Equippable Inventory');
-        const availableList = make('div', 'ffsm-item-list');
-        const available = statusItems(owner.record.Inventory).filter(item => item.equippable);
-        if (!available.length)
-            availableList.appendChild(make('div', 'ffsm-empty', 'No equippable items.'));
-        else
-            for (const item of available)
-                availableList.appendChild(itemNode(state, owner, item, 'inventory'));
-        availableCard.appendChild(availableList);
-        grid.append(equippedCard, availableCard);
-        content.appendChild(grid);
-        return content;
-    }
-    function renderItems(state) {
-        const content = make('div', 'ffsm-content');
-        const owners = statusOwners(state);
-        if (!owners.some(owner => owner.id === selectedOwnerId))
-            selectedOwnerId = 'player';
-        if (!owners.some(owner => owner.id === equipTargetOwnerId))
-            equipTargetOwnerId = selectedOwnerId;
-        const owner = statusOwnerById(state, selectedOwnerId);
-        const bar = make('div', 'ffsm-ownerbar');
-        bar.append(make('span', 'ffsm-label', 'Inventory owner'), ownerSelect(state, selectedOwnerId, id => { selectedOwnerId = id; render(); }), make('span', 'ffsm-label', 'Equip target'), ownerSelect(state, equipTargetOwnerId, id => { equipTargetOwnerId = id; render(); }));
-        content.appendChild(bar);
-        const inventoryCard = card('Inventory · ' + statusItems(owner.record.Inventory).length);
-        const list = make('div', 'ffsm-item-list');
-        const items = statusItems(owner.record.Inventory);
-        if (!items.length)
-            list.appendChild(make('div', 'ffsm-empty', 'Empty inventory.'));
-        else
-            for (const item of items)
-                list.appendChild(itemNode(state, owner, item, 'inventory'));
-        inventoryCard.appendChild(list);
-        content.appendChild(inventoryCard);
-        return content;
-    }
-    function renderCollectionCard(title, value) {
-        const box = card(title);
-        const rows = statusCompactObject(value, 100);
-        if (!rows.length)
-            box.appendChild(make('div', 'ffsm-empty', 'None.'));
-        else
-            for (const [key, shown] of rows)
-                addRow(box, key, shown);
-        return box;
-    }
-    function renderOthers(state) {
-        const content = make('div', 'ffsm-content');
-        const grid = make('div', 'ffsm-grid2');
-        grid.append(renderCollectionCard('Talents', state.Mainchar.Talents), renderCollectionCard('Buffs', state.Mainchar.Buffs), renderCollectionCard('Ailments', state.Mainchar.Ailments), renderCollectionCard('Real Estate', state.Mainchar.Real_estate), renderCollectionCard('World · Factions', state.World_Calc.Factions), renderCollectionCard('World · Locations', state.World_Calc.Locations), renderCollectionCard('World · Ruins', state.World_Calc.Ruins), renderCollectionCard('World · Events', state.World_Calc.Events));
-        content.appendChild(grid);
-        return content;
-    }
-    function treeContains(value, path, query) {
-        if (!query)
-            return true;
-        if ((path + ' ' + statusText(value, '')).toLowerCase().includes(query))
-            return true;
-        if (Array.isArray(value))
-            return value.some((child, index) => treeContains(child, path + '.' + index, query));
-        if (isRecord(value))
-            return Object.entries(value).some(([key, child]) => treeContains(child, path ? path + '.' + key : key, query));
-        return false;
-    }
-    function treeNode(key, value, path, depth, query) {
-        if (!treeContains(value, path, query))
-            return null;
-        if (isRecord(value) || Array.isArray(value)) {
-            const details = make('details');
-            if (depth < 1 || query)
-                details.open = true;
-            const count = Array.isArray(value) ? value.length : Object.keys(value).length;
-            details.appendChild(make('summary', '', key + ' (' + count + ')'));
-            const entries = Array.isArray(value) ? value.map((child, index) => [String(index), child]) : Object.entries(value);
-            for (const [childKey, child] of entries) {
-                const childPath = path ? path + '.' + childKey : childKey;
-                const built = treeNode(childKey, child, childPath, depth + 1, query);
-                if (built)
-                    details.appendChild(built);
-            }
-            return details;
-        }
-        const row = make('div', 'ffsm-tree-leaf');
-        row.append(make('div', 'ffsm-tree-key', key), make('div', 'ffsm-tree-val', statusText(value, 'null')));
-        return row;
-    }
-    function renderFfState(state) {
-        const content = make('div', 'ffsm-content');
-        const searchWrap = make('div', 'ffsm-tree-search');
-        const search = make('input', 'ffsm-input');
-        search.type = 'search';
-        search.placeholder = 'Search FF state…';
-        search.value = ffSearch;
-        search.addEventListener('input', () => {
-            ffSearch = search.value.trim().toLowerCase();
-            const cursor = search.selectionStart;
-            activeTab = 'ffstate';
-            render();
-            const next = app.querySelector('.ffsm-tree-search input');
-            if (next) {
-                next.focus();
-                if (cursor !== null)
-                    next.setSelectionRange(cursor, cursor);
-            }
-        });
-        searchWrap.appendChild(search);
-        const tree = make('div', 'ffsm-tree');
-        const root = treeNode('stat_data', state, '', 0, ffSearch);
-        if (root)
-            tree.appendChild(root);
-        else
-            tree.appendChild(make('div', 'ffsm-empty', 'No matching state paths.'));
-        content.append(searchWrap, tree);
-        return content;
     }
     function field(label, input) {
         const wrap = make('div', 'ffsm-field');
@@ -4903,16 +4849,6 @@ export function setup(ctx) {
             shell.appendChild(make('div', 'ffsm-empty', 'State payload missing.'));
             return;
         }
-        renderNav(shell);
-        const body = activeTab === 'overview' ? renderOverview(state) :
-            activeTab === 'attributes' ? renderAttributes(state) :
-                activeTab === 'familiars' ? renderFamiliars(state) :
-                    activeTab === 'wardrobe' ? renderWardrobe(state) :
-                        activeTab === 'equipment' ? renderEquipment(state) :
-                            activeTab === 'items' ? renderItems(state) :
-                                activeTab === 'others' ? renderOthers(state) :
-                                    renderFfState(state);
-        shell.appendChild(body);
     }
     function renderDiagnostics(shell) {
         const details = make('details', 'ffsm-diag');
@@ -5005,8 +4941,8 @@ export function setup(ctx) {
             if (body)
                 viewMemory.listHidden.set(String(index), body.style.display === 'none');
         });
-        shadow.querySelectorAll('.tab-content[id]').forEach(tab => {
-            viewMemory.scroll.set(tab.id, tab.scrollTop);
+        shadow.querySelectorAll('.tab-content[id], [data-scroll-key]').forEach(element => {
+            viewMemory.scroll.set(element.dataset.scrollKey ?? element.id, element.scrollTop);
         });
     }
     function restoreView() {
@@ -5031,10 +4967,10 @@ export function setup(ctx) {
             if (arrow)
                 arrow.textContent = hidden ? '▶' : '▼';
         });
-        const applyScroll = () => shadow.querySelectorAll('.tab-content[id]').forEach(tab => {
-            const top = viewMemory.scroll.get(tab.id);
+        const applyScroll = () => shadow.querySelectorAll('.tab-content[id], [data-scroll-key]').forEach(element => {
+            const top = viewMemory.scroll.get(element.dataset.scrollKey ?? element.id);
             if (top)
-                tab.scrollTop = top;
+                element.scrollTop = top;
         });
         applyScroll();
         requestAnimationFrame(applyScroll);
@@ -5093,7 +5029,16 @@ export function setup(ctx) {
         viewMemory.listHidden.clear();
         viewMemory.scroll.clear();
     }
-    function render() {
+    /** An open overlay (details, an edit being typed, the wearer picker) survives a refresh; the panel catches up when it closes. */
+    let renderPending = false;
+    const layerClosedUnsub = onLayerClosed(() => { if (renderPending)
+        render(); });
+    function render(force = false) {
+        if (!force && layerIsOpen(legacyShadow())) {
+            renderPending = true;
+            return;
+        }
+        renderPending = false;
         captureView();
         app.replaceChildren();
         const frame = make('div', 'ffsm-panel-frame');
@@ -5105,6 +5050,7 @@ export function setup(ctx) {
                 content.appendChild(noticeElement());
             content.appendChild(renderLegacyStatusMenu({
                 state,
+                currentState: activeState,
                 chatId: activeChatId,
                 activeTab,
                 selectedOwnerId,
@@ -5382,8 +5328,6 @@ export function setup(ctx) {
         notice = '';
         activeTab = 'overview';
         selectedOwnerId = 'player';
-        equipTargetOwnerId = 'player';
-        ffSearch = '';
         variablesSearch = '';
         diagnosticsBusy = false;
         diagnosticReport = null;
@@ -5396,7 +5340,7 @@ export function setup(ctx) {
         portableImportText = '';
         legacyImportOpen = false;
         legacyImportText = '';
-        render();
+        render(true);
         requestState();
     }
     /**
@@ -5428,6 +5372,7 @@ export function setup(ctx) {
         backendUnsub();
         chatSwitchUnsub();
         reconnectUnsub();
+        layerClosedUnsub();
         window.removeEventListener('resize', viewportResize);
         toggle.remove();
         diagnosticsToggle.remove();

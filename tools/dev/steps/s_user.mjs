@@ -15,7 +15,7 @@ export default async (p) => {
   const wear = p.locator('button', { hasText: /Надеть/ }).first();
   if (await wear.count()) { await wear.click(); await p.waitForTimeout(2500); log('after put-on notice=', await notice()); }
   // Equipment: hover titles of action buttons
-  await p.getByText('Equipments', { exact: true }).first().click(); await p.waitForTimeout(500);
+  await p.getByText('Items', { exact: true }).first().click(); await p.waitForTimeout(500);
   const eqBtns = p.locator('#tab-equipments button, .tab-content.active button');
   const n = await eqBtns.count(); const info = [];
   for (let i = 0; i < Math.min(n, 6); i++) info.push((await eqBtns.nth(i).getAttribute('title')) + '/' + (await eqBtns.nth(i).innerText()).trim());

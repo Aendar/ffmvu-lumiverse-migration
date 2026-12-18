@@ -1,25 +1,7 @@
-import { asRecord, isRecord } from '../shared/domain/value-utils.js';
-import { statusCompactObject, statusCoreBudget, statusGarments, statusHphOverview, statusItems, statusNumber, statusOwnerById, statusOwners, statusText, } from './statusmenu-model.js';
+import { statusCoreBudget } from './statusmenu-model.js';
+import { layerIsOpen, onLayerClosed } from './overlay-layer.js';
 import { renderLegacyStatusMenu } from './statusmenu-legacy-view.js';
 const PORTABLE_SNAPSHOT_FORMAT_UI = 'FFMVU-Portable-Snapshot-v1';
-const TAB_DEFS = [
-    ['overview', 'Overview'],
-    ['attributes', 'Attributes'],
-    ['familiars', 'Familiars'],
-    ['wardrobe', 'Wardrobe'],
-    ['equipment', 'Equipments'],
-    ['items', 'Items'],
-    ['others', 'Others'],
-    ['ffstate', 'FF State'],
-];
-const CORE_STATS = [
-    ['Strength', 'STR'], ['Agility', 'AGI'], ['Constitution', 'CON'],
-    ['Intelligence', 'INT'], ['Wisdom', 'WIS'], ['Charisma', 'CHA'],
-];
-const COMBAT_STATS = [
-    ['Physical_attack', 'P_ATK'], ['Physical_defense', 'P_DEF'],
-    ['Magic_attack', 'M_ATK'], ['Magic_defense', 'M_DEF'], ['Magic_assist', 'M_AST'],
-];
 function make(tag, className = '', text) {
     const node = document.createElement(tag);
     if (className)
@@ -36,29 +18,10 @@ function requestId(prefix) {
     catch { }
     return prefix + '_' + Date.now() + '_' + Math.random().toString(36).slice(2);
 }
-function ownerLabel(owner) {
-    return owner.ref.kind === 'player' ? 'Player · ' + owner.label : owner.label;
-}
-function percent(current, max) {
-    if (current === null || max === null || max <= 0)
-        return 0;
-    return Math.max(0, Math.min(100, (current / max) * 100));
-}
-function valueRecord(value) {
-    return isRecord(value) ? value : {};
-}
-function htmlDetails(record) {
-    const parts = [];
-    for (const key of ['Type', 'Slot', 'Layer', 'Placement', 'Color', 'Material', 'Condition', 'Arrangement', 'Desc']) {
-        const value = record[key];
-        if (value === undefined || value === null || value === '')
-            continue;
-        parts.push(key + ': ' + statusText(value));
-    }
-    return parts.join(' · ');
-}
 const INTENT_LABELS = {
     'outfit.wear': 'Переодеваю',
+    'attribute.spend': 'Трачу очко',
+    'familiar.flag.set': 'Сохраняю отметку',
     'equipment.equip': 'Экипирую',
     'equipment.unequip': 'Снимаю экипировку',
     'inventory.delete': 'Удаляю предмет',
@@ -72,6 +35,8 @@ export function humanReason(raw) {
     const text = String(raw ?? '').trim();
     const code = (text.match(/^(?:Error:\s*)?([A-Z][A-Z0-9_]{3,})/) ?? [])[1] ?? '';
     const detail = text.replace(/^(?:Error:\s*)?[A-Z][A-Z0-9_]{3,}:?\s*/, '');
+    if (code === 'GUI_NO_CORE_POINTS')
+        return 'Свободных очков нет.';
     if (code === 'GUI_INTENT_NO_CHANGE')
         return 'Ничего не изменилось.';
     if (/^PORTABLE_SNAPSHOT_(HASH_MISMATCH|STATE_HASH_MISMATCH|PROJECTION_HASH_MISMATCH)$/.test(code))
@@ -501,8 +466,6 @@ export function setup(ctx) {
     let busy = false;
     let activeTab = 'overview';
     let selectedOwnerId = 'player';
-    let equipTargetOwnerId = 'player';
-    let ffSearch = '';
     let variablesSearch = '';
     let notice = '';
     let noticeKind = 'info';
@@ -515,12 +478,19 @@ export function setup(ctx) {
             clearTimeout(noticeTimer);
         noticeTimer = null;
         if (kind === 'ok' || kind === 'info') {
-            noticeTimer = setTimeout(() => {
+            const delay = kind === 'ok' ? 2500 : 5000;
+            const fade = () => {
+                // Behind an open overlay nobody saw it yet.
+                if (layerIsOpen(legacyShadow())) {
+                    noticeTimer = setTimeout(fade, delay);
+                    return;
+                }
                 if (notice === text) {
                     notice = '';
                     render();
                 }
-            }, kind === 'ok' ? 2500 : 5000);
+            };
+            noticeTimer = setTimeout(fade, delay);
         }
         render();
     }
@@ -901,40 +871,10 @@ export function setup(ctx) {
             intent,
         });
     }
-    function ownerSelect(state, selected, onChange) {
-        const select = make('select', 'ffsm-select');
-        for (const owner of statusOwners(state)) {
-            const option = document.createElement('option');
-            option.value = owner.id;
-            option.textContent = ownerLabel(owner);
-            option.selected = owner.id === selected;
-            select.appendChild(option);
-        }
-        select.addEventListener('change', () => onChange(select.value));
-        return select;
-    }
     function card(title) {
         const node = make('div', 'ffsm-card');
         node.appendChild(make('div', 'ffsm-card-title', title));
         return node;
-    }
-    function addRow(parent, label, value) {
-        const row = make('div', 'ffsm-row');
-        row.append(make('div', 'ffsm-label', label), make('div', 'ffsm-value', statusText(value)));
-        parent.appendChild(row);
-    }
-    function statBar(label, currentRaw, maxRaw, kind) {
-        const current = statusNumber(currentRaw);
-        const max = statusNumber(maxRaw);
-        const box = make('div', 'ffsm-statbox');
-        const head = make('div', 'ffsm-stathead');
-        head.append(make('span', '', label), make('span', '', (current ?? '—') + ' / ' + (max ?? '—')));
-        const track = make('div', 'ffsm-track');
-        const fill = make('div', 'ffsm-fill ' + kind);
-        fill.style.width = percent(current, max) + '%';
-        track.appendChild(fill);
-        box.append(head, track);
-        return box;
     }
     function renderHeader(shell) {
         const head = make('div', 'ffsm-head');
@@ -963,387 +903,6 @@ export function setup(ctx) {
         shell.appendChild(status);
         if (notice)
             shell.appendChild(noticeElement());
-    }
-    function renderNav(shell) {
-        const nav = make('div', 'ffsm-nav');
-        for (const [id, title] of TAB_DEFS) {
-            const button = make('button', 'ffsm-tab' + (activeTab === id ? ' active' : ''), title);
-            button.dataset.tab = id;
-            button.addEventListener('click', () => {
-                activeTab = id;
-                render();
-            });
-            nav.appendChild(button);
-        }
-        shell.appendChild(nav);
-    }
-    function renderOverview(state) {
-        const content = make('div', 'ffsm-content');
-        const top = make('div', 'ffsm-grid2');
-        const stats = card('Main Stats');
-        stats.append(statBar('HP', state.Mainchar.Hp_curr, state.Mainchar.Hp_max, 'hp'), statBar('MP', state.Mainchar.Mp_curr, state.Mainchar.Mp_max, 'mp'), statBar('ST', state.Mainchar.Sta_curr, state.Mainchar.Sta_max, 'st'));
-        const world = card('World Info');
-        addRow(world, 'Date', state.World.Date);
-        addRow(world, 'Time', state.World.Time);
-        addRow(world, 'Location', state.World.Location);
-        addRow(world, 'Weather', state.World.Weather);
-        const character = card('Character Status');
-        for (const [key, label] of [
-            ['Name', 'Name'], ['Age', 'Age'], ['Gender', 'Gender'], ['Occupation', 'Occupation'],
-            ['Race', 'Race'], ['Level', 'Level'], ['Exp', 'Exp'], ['Core-points', 'Core Point'],
-        ])
-            addRow(character, label, state.Mainchar[key]);
-        addRow(character, 'Conditions', Object.values(valueRecord(state.Mainchar.Conditions)).map(item => statusText(valueRecord(item).State, '')).filter(Boolean).join(' · ') || '—');
-        const avatar = card('Avatar');
-        const image = statusText(state.Mainchar.Image, '');
-        if (image && image !== '—') {
-            const img = make('img', 'ffsm-avatar');
-            img.src = image;
-            img.alt = 'Avatar';
-            img.addEventListener('error', () => {
-                img.replaceWith(make('div', 'ffsm-empty', 'Image could not be loaded.'));
-            });
-            avatar.appendChild(img);
-        }
-        else
-            avatar.appendChild(make('div', 'ffsm-empty', 'No avatar set.'));
-        top.append(stats, world, character, avatar);
-        content.appendChild(top);
-        const hph = statusHphOverview(state);
-        if (hph) {
-            const hphCard = card('Genitalia Info');
-            const metrics = make('div', 'ffsm-hph');
-            const values = [
-                ['BLADDER', hph.bladder, '/ 10'],
-                ['AROUSAL', hph.arousal, '/ 10'],
-                ['ERECTION', hph.erection, '/ 10'],
-                ['SEMEN', hph.semenMl, hph.semenCapacityMl === null ? 'ml' : '/ ' + hph.semenCapacityMl + ' ml'],
-                ['LENGTH', hph.lengthCm, 'cm'],
-                ['GIRTH', hph.girthCm, 'cm'],
-            ];
-            for (const [label, value, suffix] of values) {
-                const metric = make('div', 'ffsm-metric');
-                metric.append(make('div', 'ffsm-metric-label', label), make('div', 'ffsm-metric-value', (value ?? '—') + ' ' + suffix));
-                metrics.appendChild(metric);
-            }
-            hphCard.appendChild(metrics);
-            content.appendChild(hphCard);
-        }
-        const quests = card('Current Quests');
-        const questRows = statusCompactObject(state.Mainchar.Quests, 8);
-        if (!questRows.length)
-            quests.appendChild(make('div', 'ffsm-empty', 'No active quests.'));
-        else
-            for (const [key, value] of questRows)
-                addRow(quests, key, value);
-        content.appendChild(quests);
-        return content;
-    }
-    function renderAttributes(state) {
-        const content = make('div', 'ffsm-content');
-        const grid = make('div', 'ffsm-grid2');
-        const core = card('Base Attributes');
-        for (const [key, label] of CORE_STATS)
-            addRow(core, label, state.Mainchar[key]);
-        const combat = card('Combat Stats');
-        for (const [key, label] of COMBAT_STATS)
-            addRow(combat, label, state.Mainchar[key]);
-        grid.append(core, combat);
-        content.appendChild(grid);
-        const skills = card('Skill List');
-        const rows = statusCompactObject(state.Mainchar.Skills, 100);
-        if (!rows.length)
-            skills.appendChild(make('div', 'ffsm-empty', 'No skills learned.'));
-        else
-            for (const [key, value] of rows)
-                addRow(skills, key, value);
-        content.appendChild(skills);
-        return content;
-    }
-    function renderFamiliars(state) {
-        const content = make('div', 'ffsm-content');
-        const familiarEntries = statusOwners(state).filter(owner => owner.ref.kind === 'familiar');
-        if (!familiarEntries.length) {
-            content.appendChild(make('div', 'ffsm-empty', 'No familiars yet.'));
-            return content;
-        }
-        for (const owner of familiarEntries) {
-            const box = card(owner.label);
-            box.classList.add('ffsm-familiar');
-            const raw = owner.record;
-            const name = make('div', 'ffsm-familiar-name', owner.label);
-            box.appendChild(name);
-            for (const [key, label] of [
-                ['Race', 'Race'], ['Occupation', 'Job'], ['Level', 'Lv'], ['Exp', 'Exp'],
-                ['Location', 'Loc'], ['Affection', 'Affection'], ['Familiar_Status', 'Familiar'],
-                ['Gender', 'Gender'], ['Age', 'Age'], ['Height', 'Height'],
-            ]) {
-                if (raw[key] === undefined)
-                    continue;
-                const row = make('div', 'ffsm-kvmini');
-                row.append(make('span', '', label), make('span', '', statusText(raw[key])));
-                box.appendChild(row);
-            }
-            const counts = make('div', 'ffsm-kvmini');
-            counts.append(make('span', '', 'Inventory / Equipment'), make('span', '', Object.keys(asRecord(raw.Inventory)).length + ' / ' + Object.keys(asRecord(raw.Equipment)).length));
-            box.appendChild(counts);
-            const actions = make('div', 'ffsm-ownerbar');
-            const wardrobe = make('button', 'ffsm-btn ffsm-btn-pink', 'Wardrobe');
-            wardrobe.addEventListener('click', () => {
-                selectedOwnerId = owner.id;
-                activeTab = 'wardrobe';
-                render();
-            });
-            const gear = make('button', 'ffsm-btn', 'Equipment');
-            gear.addEventListener('click', () => {
-                selectedOwnerId = owner.id;
-                activeTab = 'equipment';
-                render();
-            });
-            actions.append(wardrobe, gear);
-            box.appendChild(actions);
-            content.appendChild(box);
-        }
-        return content;
-    }
-    function outfitItem(owner, garment) {
-        const item = make('div', 'ffsm-item');
-        const main = make('div');
-        main.appendChild(make('div', 'ffsm-item-name', garment.name));
-        const badges = make('div', 'ffsm-badges');
-        badges.appendChild(make('span', 'ffsm-badge', garment.slot));
-        main.appendChild(badges);
-        const actions = make('div', 'ffsm-item-actions');
-        const action = make('button', 'ffsm-btn ffsm-btn-pink', garment.worn ? 'Remove' : 'Wear');
-        action.disabled = mutationDisabled();
-        action.addEventListener('click', () => sendIntent({ type: 'outfit.wear', owner: owner.ref, itemKey: garment.key, worn: !garment.worn }));
-        actions.appendChild(action);
-        item.append(main, actions);
-        const details = [garment.look, garment.state].filter(Boolean).join(' · ');
-        if (details)
-            item.appendChild(make('div', 'ffsm-item-detail', details));
-        return item;
-    }
-    function renderWardrobe(state) {
-        const content = make('div', 'ffsm-content');
-        const owners = statusOwners(state);
-        if (!owners.some(owner => owner.id === selectedOwnerId))
-            selectedOwnerId = 'player';
-        const owner = statusOwnerById(state, selectedOwnerId);
-        const ownerBar = make('div', 'ffsm-ownerbar');
-        ownerBar.append(make('span', 'ffsm-label', 'Owner'), ownerSelect(state, selectedOwnerId, id => {
-            selectedOwnerId = id;
-            render();
-        }));
-        content.appendChild(ownerBar);
-        const garments = statusGarments(owner.record.Outfit);
-        const grid = make('div', 'ffsm-grid2');
-        const column = (title, items, emptyText) => {
-            const box = card(title + ' · ' + items.length);
-            const list = make('div', 'ffsm-item-list');
-            if (!items.length)
-                list.appendChild(make('div', 'ffsm-empty', emptyText));
-            for (const garment of items)
-                list.appendChild(outfitItem(owner, garment));
-            box.appendChild(list);
-            return box;
-        };
-        grid.append(column('Worn', garments.filter(item => item.worn), 'Nothing worn.'), column('Wardrobe', garments.filter(item => !item.worn), 'Wardrobe is empty.'));
-        content.appendChild(grid);
-        return content;
-    }
-    function itemNode(state, sourceOwner, item, mode) {
-        const node = make('div', 'ffsm-item');
-        const main = make('div');
-        main.appendChild(make('div', 'ffsm-item-name', item.name + (item.qty !== null ? ' ×' + item.qty : '')));
-        const badges = make('div', 'ffsm-badges');
-        for (const badgeKey of ['Type', 'Slot'])
-            if (item.record[badgeKey])
-                badges.appendChild(make('span', 'ffsm-badge', statusText(item.record[badgeKey])));
-        main.appendChild(badges);
-        const actions = make('div', 'ffsm-item-actions');
-        if (mode === 'equipment') {
-            const unequip = make('button', 'ffsm-btn', 'Unequip');
-            unequip.disabled = mutationDisabled();
-            unequip.addEventListener('click', () => sendIntent({
-                type: 'equipment.unequip',
-                owner: sourceOwner.ref,
-                equipmentKey: item.key,
-            }));
-            actions.appendChild(unequip);
-        }
-        else {
-            if (item.equippable) {
-                const target = statusOwnerById(state, equipTargetOwnerId);
-                const equip = make('button', 'ffsm-btn', 'Equip');
-                equip.title = 'Equip to ' + ownerLabel(target);
-                equip.disabled = mutationDisabled();
-                equip.addEventListener('click', () => sendIntent({
-                    type: 'equipment.equip',
-                    sourceOwner: sourceOwner.ref,
-                    targetOwner: target.ref,
-                    itemKey: item.key,
-                }));
-                actions.appendChild(equip);
-            }
-            const del = make('button', 'ffsm-btn ffsm-btn-danger', 'Delete');
-            del.disabled = mutationDisabled();
-            del.addEventListener('click', () => {
-                if (!window.confirm('Удалить «' + item.name + '»?'))
-                    return;
-                sendIntent({ type: 'inventory.delete', owner: sourceOwner.ref, itemKey: item.key });
-            });
-            actions.appendChild(del);
-        }
-        node.append(main, actions);
-        const details = htmlDetails(item.record);
-        if (details)
-            node.appendChild(make('div', 'ffsm-item-detail', details));
-        return node;
-    }
-    function renderEquipment(state) {
-        const content = make('div', 'ffsm-content');
-        const owners = statusOwners(state);
-        if (!owners.some(owner => owner.id === selectedOwnerId))
-            selectedOwnerId = 'player';
-        if (!owners.some(owner => owner.id === equipTargetOwnerId))
-            equipTargetOwnerId = selectedOwnerId;
-        const owner = statusOwnerById(state, selectedOwnerId);
-        const bar = make('div', 'ffsm-ownerbar');
-        bar.append(make('span', 'ffsm-label', 'Inventory owner'), ownerSelect(state, selectedOwnerId, id => {
-            selectedOwnerId = id;
-            if (!statusOwners(state).some(candidate => candidate.id === equipTargetOwnerId))
-                equipTargetOwnerId = id;
-            render();
-        }), make('span', 'ffsm-label', 'Equip target'), ownerSelect(state, equipTargetOwnerId, id => {
-            equipTargetOwnerId = id;
-            render();
-        }));
-        content.appendChild(bar);
-        const grid = make('div', 'ffsm-grid2');
-        const equippedCard = card('Equipped');
-        const equippedList = make('div', 'ffsm-item-list');
-        const equipped = statusItems(owner.record.Equipment);
-        if (!equipped.length)
-            equippedList.appendChild(make('div', 'ffsm-empty', 'Nothing equipped.'));
-        else
-            for (const item of equipped)
-                equippedList.appendChild(itemNode(state, owner, item, 'equipment'));
-        equippedCard.appendChild(equippedList);
-        const availableCard = card('Equippable Inventory');
-        const availableList = make('div', 'ffsm-item-list');
-        const available = statusItems(owner.record.Inventory).filter(item => item.equippable);
-        if (!available.length)
-            availableList.appendChild(make('div', 'ffsm-empty', 'No equippable items.'));
-        else
-            for (const item of available)
-                availableList.appendChild(itemNode(state, owner, item, 'inventory'));
-        availableCard.appendChild(availableList);
-        grid.append(equippedCard, availableCard);
-        content.appendChild(grid);
-        return content;
-    }
-    function renderItems(state) {
-        const content = make('div', 'ffsm-content');
-        const owners = statusOwners(state);
-        if (!owners.some(owner => owner.id === selectedOwnerId))
-            selectedOwnerId = 'player';
-        if (!owners.some(owner => owner.id === equipTargetOwnerId))
-            equipTargetOwnerId = selectedOwnerId;
-        const owner = statusOwnerById(state, selectedOwnerId);
-        const bar = make('div', 'ffsm-ownerbar');
-        bar.append(make('span', 'ffsm-label', 'Inventory owner'), ownerSelect(state, selectedOwnerId, id => { selectedOwnerId = id; render(); }), make('span', 'ffsm-label', 'Equip target'), ownerSelect(state, equipTargetOwnerId, id => { equipTargetOwnerId = id; render(); }));
-        content.appendChild(bar);
-        const inventoryCard = card('Inventory · ' + statusItems(owner.record.Inventory).length);
-        const list = make('div', 'ffsm-item-list');
-        const items = statusItems(owner.record.Inventory);
-        if (!items.length)
-            list.appendChild(make('div', 'ffsm-empty', 'Empty inventory.'));
-        else
-            for (const item of items)
-                list.appendChild(itemNode(state, owner, item, 'inventory'));
-        inventoryCard.appendChild(list);
-        content.appendChild(inventoryCard);
-        return content;
-    }
-    function renderCollectionCard(title, value) {
-        const box = card(title);
-        const rows = statusCompactObject(value, 100);
-        if (!rows.length)
-            box.appendChild(make('div', 'ffsm-empty', 'None.'));
-        else
-            for (const [key, shown] of rows)
-                addRow(box, key, shown);
-        return box;
-    }
-    function renderOthers(state) {
-        const content = make('div', 'ffsm-content');
-        const grid = make('div', 'ffsm-grid2');
-        grid.append(renderCollectionCard('Talents', state.Mainchar.Talents), renderCollectionCard('Buffs', state.Mainchar.Buffs), renderCollectionCard('Ailments', state.Mainchar.Ailments), renderCollectionCard('Real Estate', state.Mainchar.Real_estate), renderCollectionCard('World · Factions', state.World_Calc.Factions), renderCollectionCard('World · Locations', state.World_Calc.Locations), renderCollectionCard('World · Ruins', state.World_Calc.Ruins), renderCollectionCard('World · Events', state.World_Calc.Events));
-        content.appendChild(grid);
-        return content;
-    }
-    function treeContains(value, path, query) {
-        if (!query)
-            return true;
-        if ((path + ' ' + statusText(value, '')).toLowerCase().includes(query))
-            return true;
-        if (Array.isArray(value))
-            return value.some((child, index) => treeContains(child, path + '.' + index, query));
-        if (isRecord(value))
-            return Object.entries(value).some(([key, child]) => treeContains(child, path ? path + '.' + key : key, query));
-        return false;
-    }
-    function treeNode(key, value, path, depth, query) {
-        if (!treeContains(value, path, query))
-            return null;
-        if (isRecord(value) || Array.isArray(value)) {
-            const details = make('details');
-            if (depth < 1 || query)
-                details.open = true;
-            const count = Array.isArray(value) ? value.length : Object.keys(value).length;
-            details.appendChild(make('summary', '', key + ' (' + count + ')'));
-            const entries = Array.isArray(value) ? value.map((child, index) => [String(index), child]) : Object.entries(value);
-            for (const [childKey, child] of entries) {
-                const childPath = path ? path + '.' + childKey : childKey;
-                const built = treeNode(childKey, child, childPath, depth + 1, query);
-                if (built)
-                    details.appendChild(built);
-            }
-            return details;
-        }
-        const row = make('div', 'ffsm-tree-leaf');
-        row.append(make('div', 'ffsm-tree-key', key), make('div', 'ffsm-tree-val', statusText(value, 'null')));
-        return row;
-    }
-    function renderFfState(state) {
-        const content = make('div', 'ffsm-content');
-        const searchWrap = make('div', 'ffsm-tree-search');
-        const search = make('input', 'ffsm-input');
-        search.type = 'search';
-        search.placeholder = 'Search FF state…';
-        search.value = ffSearch;
-        search.addEventListener('input', () => {
-            ffSearch = search.value.trim().toLowerCase();
-            const cursor = search.selectionStart;
-            activeTab = 'ffstate';
-            render();
-            const next = app.querySelector('.ffsm-tree-search input');
-            if (next) {
-                next.focus();
-                if (cursor !== null)
-                    next.setSelectionRange(cursor, cursor);
-            }
-        });
-        searchWrap.appendChild(search);
-        const tree = make('div', 'ffsm-tree');
-        const root = treeNode('stat_data', state, '', 0, ffSearch);
-        if (root)
-            tree.appendChild(root);
-        else
-            tree.appendChild(make('div', 'ffsm-empty', 'No matching state paths.'));
-        content.append(searchWrap, tree);
-        return content;
     }
     function field(label, input) {
         const wrap = make('div', 'ffsm-field');
@@ -1634,16 +1193,6 @@ export function setup(ctx) {
             shell.appendChild(make('div', 'ffsm-empty', 'State payload missing.'));
             return;
         }
-        renderNav(shell);
-        const body = activeTab === 'overview' ? renderOverview(state) :
-            activeTab === 'attributes' ? renderAttributes(state) :
-                activeTab === 'familiars' ? renderFamiliars(state) :
-                    activeTab === 'wardrobe' ? renderWardrobe(state) :
-                        activeTab === 'equipment' ? renderEquipment(state) :
-                            activeTab === 'items' ? renderItems(state) :
-                                activeTab === 'others' ? renderOthers(state) :
-                                    renderFfState(state);
-        shell.appendChild(body);
     }
     function renderDiagnostics(shell) {
         const details = make('details', 'ffsm-diag');
@@ -1736,8 +1285,8 @@ export function setup(ctx) {
             if (body)
                 viewMemory.listHidden.set(String(index), body.style.display === 'none');
         });
-        shadow.querySelectorAll('.tab-content[id]').forEach(tab => {
-            viewMemory.scroll.set(tab.id, tab.scrollTop);
+        shadow.querySelectorAll('.tab-content[id], [data-scroll-key]').forEach(element => {
+            viewMemory.scroll.set(element.dataset.scrollKey ?? element.id, element.scrollTop);
         });
     }
     function restoreView() {
@@ -1762,10 +1311,10 @@ export function setup(ctx) {
             if (arrow)
                 arrow.textContent = hidden ? '▶' : '▼';
         });
-        const applyScroll = () => shadow.querySelectorAll('.tab-content[id]').forEach(tab => {
-            const top = viewMemory.scroll.get(tab.id);
+        const applyScroll = () => shadow.querySelectorAll('.tab-content[id], [data-scroll-key]').forEach(element => {
+            const top = viewMemory.scroll.get(element.dataset.scrollKey ?? element.id);
             if (top)
-                tab.scrollTop = top;
+                element.scrollTop = top;
         });
         applyScroll();
         requestAnimationFrame(applyScroll);
@@ -1824,7 +1373,16 @@ export function setup(ctx) {
         viewMemory.listHidden.clear();
         viewMemory.scroll.clear();
     }
-    function render() {
+    /** An open overlay (details, an edit being typed, the wearer picker) survives a refresh; the panel catches up when it closes. */
+    let renderPending = false;
+    const layerClosedUnsub = onLayerClosed(() => { if (renderPending)
+        render(); });
+    function render(force = false) {
+        if (!force && layerIsOpen(legacyShadow())) {
+            renderPending = true;
+            return;
+        }
+        renderPending = false;
         captureView();
         app.replaceChildren();
         const frame = make('div', 'ffsm-panel-frame');
@@ -1836,6 +1394,7 @@ export function setup(ctx) {
                 content.appendChild(noticeElement());
             content.appendChild(renderLegacyStatusMenu({
                 state,
+                currentState: activeState,
                 chatId: activeChatId,
                 activeTab,
                 selectedOwnerId,
@@ -2113,8 +1672,6 @@ export function setup(ctx) {
         notice = '';
         activeTab = 'overview';
         selectedOwnerId = 'player';
-        equipTargetOwnerId = 'player';
-        ffSearch = '';
         variablesSearch = '';
         diagnosticsBusy = false;
         diagnosticReport = null;
@@ -2127,7 +1684,7 @@ export function setup(ctx) {
         portableImportText = '';
         legacyImportOpen = false;
         legacyImportText = '';
-        render();
+        render(true);
         requestState();
     }
     /**
@@ -2159,6 +1716,7 @@ export function setup(ctx) {
         backendUnsub();
         chatSwitchUnsub();
         reconnectUnsub();
+        layerClosedUnsub();
         window.removeEventListener('resize', viewportResize);
         toggle.remove();
         diagnosticsToggle.remove();

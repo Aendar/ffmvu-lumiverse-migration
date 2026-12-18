@@ -102,55 +102,81 @@ export function assertEquipmentCapacity(owner: MutableRecord): void {
   }
 }
 
-/**
- * Canonical current derived-stat formula owner. This runs only while preparing
- * a new explicit transaction; historical replay never calls it.
- */
-export function recalculateEquipmentDerivedStats(owner: MutableRecord): void {
+export const DERIVED_STATS = ['Hp_max', 'Mp_max', 'Sta_max', 'Physical_attack', 'Physical_defense', 'Magic_attack', 'Magic_defense', 'Magic_assist'] as const;
+export type DerivedStat = typeof DERIVED_STATS[number];
+
+/** What the worn equipment adds directly to each derived stat. */
+export function equipmentDerivedBonus(owner: MutableRecord): Record<DerivedStat, number> {
+  const bonus: Record<DerivedStat, number> = { Hp_max: 0, Mp_max: 0, Sta_max: 0, Physical_attack: 0, Physical_defense: 0, Magic_attack: 0, Magic_defense: 0, Magic_assist: 0 };
+  for (const raw of Object.values(asRecord(owner.Equipment))) {
+    if (!isRecord(raw)) continue;
+    bonus.Hp_max += Number(raw.MaxHPBonus || 0);
+    bonus.Mp_max += Number(raw.MaxMPBonus || 0);
+    bonus.Physical_attack += Number(raw.WeaponDamage || 0);
+    bonus.Magic_attack += Number(raw.WeaponMagDamage || 0);
+    bonus.Physical_defense += Number(raw.ArmorPDefBonus || 0);
+    bonus.Magic_defense += Number(raw.ArmorMDefBonus || 0);
+  }
+  return bonus;
+}
+
+/** Derived stats by the rules alone: level, attributes and worn equipment. */
+export function derivedStats(owner: MutableRecord): Record<DerivedStat, number> {
   const level = numericValue(owner, 'Level', 1);
   const con = numericValue(owner, 'Constitution', 0);
   const str = numericValue(owner, 'Strength', 0);
   const agi = numericValue(owner, 'Agility', 0);
   const intel = numericValue(owner, 'Intelligence', 0);
   const wis = numericValue(owner, 'Wisdom', 0);
+  const worn = equipmentDerivedBonus(owner);
+  return {
+    Hp_max: Math.floor(20 + con * 3 + level * 6) + worn.Hp_max,
+    Mp_max: Math.floor((50 + intel * 4 + wis * 2 + level * 5) / 3) + worn.Mp_max,
+    Sta_max: Math.floor(50 + con * 3 + agi * 2 + Math.floor(level * 5 / 3)),
+    Physical_attack: Math.floor(str * 2 + level * 2) + worn.Physical_attack,
+    Physical_defense: Math.floor(con / 2 + level * 3) + worn.Physical_defense,
+    Magic_attack: Math.floor(intel * 2 + level * 2) + worn.Magic_attack,
+    Magic_defense: Math.floor(wis / 2 + level * 3) + worn.Magic_defense,
+    Magic_assist: Math.floor(wis * 1.5 + intel * 0.5 + level * 1.5),
+  };
+}
 
-  let eqHP = 0;
-  let eqMP = 0;
-  let eqPAtk = 0;
-  let eqMAtk = 0;
-  let eqPDef = 0;
-  let eqMDef = 0;
-  for (const raw of Object.values(asRecord(owner.Equipment))) {
-    if (!isRecord(raw)) continue;
-    eqHP += Number(raw.MaxHPBonus || 0);
-    eqMP += Number(raw.MaxMPBonus || 0);
-    eqPAtk += Number(raw.WeaponDamage || 0);
-    eqMAtk += Number(raw.WeaponMagDamage || 0);
-    eqPDef += Number(raw.ArmorPDefBonus || 0);
-    eqMDef += Number(raw.ArmorMDefBonus || 0);
+export const CORE_POINT_ATTRIBUTES = ['Strength', 'Agility', 'Constitution', 'Intelligence', 'Wisdom'] as const;
+export type CorePointAttribute = typeof CORE_POINT_ATTRIBUTES[number];
+
+/**
+ * One free core point becomes +1 to an attribute. Derived values move by the
+ * difference the point makes, so whatever else they hold (a buff) stays.
+ */
+export function spendCorePoint(owner: MutableRecord, attribute: CorePointAttribute): void {
+  const free = numericValue(owner, 'Core-points', 0);
+  if (free < 1) throw new Error('GUI_NO_CORE_POINTS');
+  const before = derivedStats(owner);
+  setNumeric(owner, 'Core-points', free - 1);
+  setNumeric(owner, attribute, numericValue(owner, attribute, 0) + 1);
+  const after = derivedStats(owner);
+  for (const stat of DERIVED_STATS) {
+    const gain = after[stat] - before[stat];
+    if (!gain) continue;
+    setNumeric(owner, stat, numericValue(owner, stat, before[stat]) + gain);
+    const current = { Hp_max: 'Hp_curr', Mp_max: 'Mp_curr', Sta_max: 'Sta_curr' }[stat as string];
+    if (current) setNumeric(owner, current, numericValue(owner, current, 0) + gain);
   }
+}
 
+/**
+ * Canonical current derived-stat formula owner. This runs only while preparing
+ * a new explicit transaction; historical replay never calls it.
+ */
+export function recalculateEquipmentDerivedStats(owner: MutableRecord): void {
   const oldMaxHp = numericValue(owner, 'Hp_max', 0);
   const oldMaxMp = numericValue(owner, 'Mp_max', 0);
   const oldMaxSta = numericValue(owner, 'Sta_max', 0);
 
-  const hpMax = Math.floor(20 + con * 3 + level * 6) + eqHP;
-  const staMax = Math.floor(50 + con * 3 + agi * 2 + Math.floor(level * 5 / 3));
-  const mpMax = Math.floor((50 + intel * 4 + wis * 2 + level * 5) / 3) + eqMP;
-  const pAtk = Math.floor(str * 2 + level * 2) + eqPAtk;
-  const mAtk = Math.floor(intel * 2 + level * 2) + eqMAtk;
-  const pDef = Math.floor(con / 2 + level * 3) + eqPDef;
-  const mDef = Math.floor(wis / 2 + level * 3) + eqMDef;
-  const mAssist = Math.floor(wis * 1.5 + intel * 0.5 + level * 1.5);
+  const next = derivedStats(owner);
+  const { Hp_max: hpMax, Mp_max: mpMax, Sta_max: staMax } = next;
 
-  setNumeric(owner, 'Hp_max', hpMax);
-  setNumeric(owner, 'Mp_max', mpMax);
-  setNumeric(owner, 'Sta_max', staMax);
-  setNumeric(owner, 'Physical_attack', pAtk);
-  setNumeric(owner, 'Magic_attack', mAtk);
-  setNumeric(owner, 'Physical_defense', pDef);
-  setNumeric(owner, 'Magic_defense', mDef);
-  setNumeric(owner, 'Magic_assist', mAssist);
+  for (const stat of DERIVED_STATS) setNumeric(owner, stat, next[stat]);
 
   if (oldMaxHp > 0) setNumeric(owner, 'Hp_curr', Math.max(0, numericValue(owner, 'Hp_curr', 0) + (hpMax - oldMaxHp)));
   if (oldMaxMp > 0) setNumeric(owner, 'Mp_curr', Math.max(0, numericValue(owner, 'Mp_curr', 0) + (mpMax - oldMaxMp)));

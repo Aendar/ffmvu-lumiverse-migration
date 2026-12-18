@@ -1,8 +1,10 @@
 import type { FFMVUState } from '../shared/state-schema.js';
 import type { GuiIntent } from '../shared/domain/gui-intents.js';
-export type LegacyStatusTab = 'overview' | 'attributes' | 'familiars' | 'wardrobe' | 'equipment' | 'items' | 'others' | 'ffstate' | 'variables';
+export type LegacyStatusTab = 'overview' | 'attributes' | 'familiars' | 'items' | 'wardrobe' | 'world' | 'people' | 'variables';
 export interface LegacyStatusViewOptions {
     state: FFMVUState;
+    /** The newest known state: the view may be older while an overlay keeps it open. */
+    currentState?(): FFMVUState | null;
     /** Scopes browser-local images to this chat. */
     chatId?: string | null;
     activeTab: LegacyStatusTab;

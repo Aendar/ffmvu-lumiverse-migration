@@ -161,7 +161,7 @@ export const OVERVIEW_CSS = `
     .ov-quest-list { grid-auto-flow:row; grid-auto-columns:auto; }
   }
 `;
-function ovEl(tag, className = '', text) {
+export function ovEl(tag, className = '', text) {
     const element = document.createElement(tag);
     if (className)
         element.className = className;
@@ -169,7 +169,7 @@ function ovEl(tag, className = '', text) {
         element.textContent = text;
     return element;
 }
-function ovGet(root, path) {
+export function ovGet(root, path) {
     let value = root;
     for (const part of path.split('.').filter(Boolean)) {
         if (!isRecord(value))
@@ -178,28 +178,28 @@ function ovGet(root, path) {
     }
     return tupleValue(value);
 }
-function ovNum(root, path) {
+export function ovNum(root, path) {
     const raw = ovGet(root, path);
     if (raw === null || raw === undefined || raw === '' || typeof raw === 'object')
         return null;
     const value = Number(raw);
     return Number.isFinite(value) ? value : null;
 }
-function ovStr(root, path) {
+export function ovStr(root, path) {
     const value = statusText(ovGet(root, path), '').trim();
     return value === '???' ? '' : value;
 }
-function ovShown(value) {
+export function ovShown(value) {
     if (value === null)
         return '—';
     return String(Number.isInteger(value) ? value : Math.round(value * 10) / 10);
 }
-function ovPct(current, maximum) {
+export function ovPct(current, maximum) {
     if (current === null || maximum === null || maximum <= 0)
         return 0;
     return Math.max(0, Math.min(100, current / maximum * 100));
 }
-function ovNeedPct(value) {
+export function ovNeedPct(value) {
     return value === null ? 0 : Math.max(0, Math.min(100, value * 10));
 }
 const OV_NEED_WORDS = {
@@ -230,7 +230,7 @@ function ovReserveBand(current, capacity) {
         return 'мало';
     return 'пусто';
 }
-function ovFillAttrs(element, key, mode, pct) {
+export function ovFillAttrs(element, key, mode, pct) {
     element.setAttribute('data-ov-key', key);
     element.setAttribute('data-ov-mode', mode);
     element.setAttribute('data-ov-pct', String(pct));
@@ -250,7 +250,7 @@ function ovApplyFill(element, pct) {
         element.style.width = clamped + '%';
     }
 }
-function ovDefs() {
+export function ovDefs() {
     const holder = ovEl('div', 'ov-defs');
     holder.setAttribute('aria-hidden', 'true');
     let defs = '';
@@ -262,7 +262,7 @@ function ovDefs() {
     holder.innerHTML = '<svg xmlns="' + OV_SVG_NS + '" width="0" height="0" focusable="false"><defs>' + defs + '</defs></svg>';
     return holder;
 }
-function ovVessel(kind, key, pct, mini = false) {
+export function ovVessel(kind, key, pct, mini = false) {
     const shape = OV_SHAPES[kind];
     const holder = ovEl('span');
     holder.style.display = 'contents';
@@ -457,7 +457,7 @@ function ovFace(name, src, hooks) {
     }
     return face;
 }
-function ovBar(label, cls, key, current, maximum) {
+export function ovBar(label, cls, key, current, maximum) {
     const row = ovEl('div', 'ov-bar');
     const track = ovEl('div', 'ov-bar-track');
     const fill = ovEl('div', 'ov-bar-fill ' + cls);
@@ -501,8 +501,8 @@ function ovFamiliars(state, npcs, hooks) {
     for (const { id, member } of entries) {
         const name = familiarDisplayName(member, id);
         const row = ovEl('div', 'ov-fam');
-        row.title = 'Открыть вкладку Familiars';
-        row.addEventListener('click', () => hooks.openFamiliars());
+        row.title = 'Открыть на вкладке Familiars';
+        row.addEventListener('click', () => hooks.openFamiliar(id));
         const who = ovEl('div', 'ov-who');
         const text = ovEl('div', 'ov-who-text');
         text.appendChild(ovEl('div', 'ov-who-name ov-ellip', name));
@@ -657,18 +657,9 @@ function ovQuests(state, hooks) {
     card.appendChild(list);
     return card;
 }
-/** Replaces the Overview tab's content. Call before image binding. */
-export function renderOverview(tab, state, hooks) {
-    const npcs = ovSceneNpcs(state);
-    const hasFamiliars = Object.values(asRecord(state.Familiar)).some(isRecord);
-    const grid = ovEl('div', 'ov-grid');
-    const left = ovEl('div', 'ov-col');
-    left.append(ovHero(state, hooks), ovKit(state));
-    const center = ovEl('div', 'ov-col ov-center');
-    center.append(ovScene(state, npcs, hasFamiliars), ovFamiliars(state, npcs, hooks));
-    grid.append(ovWorld(state), left, center, ovPhysiology(state, hooks), ovQuests(state, hooks));
-    tab.replaceChildren(ovDefs(), grid);
-    const fills = Array.from(tab.querySelectorAll('[data-ov-key]'));
+/** Move every marked fill from where it was on the previous render to its new level. */
+export function ovAnimateFills(root) {
+    const fills = Array.from(root.querySelectorAll('[data-ov-key]'));
     for (const fill of fills)
         ovApplyFill(fill, ovLastFill.get(fill.getAttribute('data-ov-key') || '') ?? 0);
     const settle = () => {
@@ -683,5 +674,18 @@ export function renderOverview(tab, state, hooks) {
         requestAnimationFrame(() => requestAnimationFrame(settle));
     else
         settle();
+}
+/** Replaces the Overview tab's content. Call before image binding; `ovDefs()` must be in the same root. */
+export function renderOverview(tab, state, hooks) {
+    const npcs = ovSceneNpcs(state);
+    const hasFamiliars = Object.values(asRecord(state.Familiar)).some(isRecord);
+    const grid = ovEl('div', 'ov-grid');
+    const left = ovEl('div', 'ov-col');
+    left.append(ovHero(state, hooks), ovKit(state));
+    const center = ovEl('div', 'ov-col ov-center');
+    center.append(ovScene(state, npcs, hasFamiliars), ovFamiliars(state, npcs, hooks));
+    grid.append(ovWorld(state), left, center, ovPhysiology(state, hooks), ovQuests(state, hooks));
+    tab.replaceChildren(grid);
+    ovAnimateFills(tab);
 }
 //# sourceMappingURL=statusmenu-overview.js.map

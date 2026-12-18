@@ -3,6 +3,7 @@ import type { JsonPatchOperation } from '../json-patch.js';
 import type { FFMVUState, JsonValue, MutableRecord } from '../state-schema.js';
 import { asRecord, clone, isRecord, text } from './value-utils.js';
 import { applyEquipmentIntent } from './gui-intents/equipment.js';
+import { CORE_POINT_ATTRIBUTES, spendCorePoint, type CorePointAttribute } from './equipment-rules.js';
 import { isGuiVariableCoupledDomainPath, isGuiVariableDynamicCollectionPath } from './gui-variable-policy.js';
 
 export type GuiOwnerRef =
@@ -23,6 +24,7 @@ export type GuiRealEstateSection = 'Estates' | 'Buildings' | 'Assets';
 
 export type GuiIntent =
   | { type: 'outfit.wear'; owner: GuiOwnerRef; itemKey: string; worn: boolean }
+  | { type: 'attribute.spend'; owner: GuiOwnerRef; attribute: CorePointAttribute }
   | { type: 'inventory.delete'; owner: GuiOwnerRef; itemKey: string }
   | { type: 'equipment.equip'; sourceOwner: GuiOwnerRef; targetOwner: GuiOwnerRef; itemKey: string }
   | { type: 'equipment.unequip'; owner: GuiOwnerRef; equipmentKey: string }
@@ -111,6 +113,10 @@ export function assertGuiIntent(value: unknown): asserts value is GuiIntent {
     if (!isOwnerRef(value.owner) || typeof value.itemKey !== 'string' || !value.itemKey || typeof value.worn !== 'boolean') {
       throw new Error('GUI_INTENT_INVALID_OUTFIT_WEAR');
     }
+    return;
+  }
+  if (value.type === 'attribute.spend') {
+    if (!isOwnerRef(value.owner) || !CORE_POINT_ATTRIBUTES.includes(value.attribute as CorePointAttribute)) throw new Error('GUI_INTENT_INVALID_ATTRIBUTE_SPEND');
     return;
   }
   if (value.type === 'inventory.delete') {
@@ -428,6 +434,7 @@ export function applyGuiIntent(input: FFMVUState, intent: GuiIntent): FFMVUState
   if (intent.type === 'equipment.equip' || intent.type === 'equipment.unequip') return applyEquipmentIntent(input, intent);
   const state = clone(input);
   if (intent.type === 'outfit.wear') wearOutfit(state, intent);
+  else if (intent.type === 'attribute.spend') spendCorePoint(ownerRecord(state, intent.owner), intent.attribute);
   else if (intent.type === 'inventory.delete') inventoryDelete(state, intent);
   else if (intent.type === 'image.set') imageSet(state, intent);
   else if (intent.type === 'familiar.flag.set') familiarFlagSet(state, intent);

@@ -165,7 +165,7 @@ def itemsB():
     s = eq[0]
     det = card(cap('ВЫБРАНО', 'надето · рука') + f'<b style="font-size: 16px; line-height: 1.25">{e(s["Name"])}</b>' + div('display: flex; gap: 6px; flex-wrap: wrap', chip(e(bonus(s)), True), chip(e(s['Rarity'])), chip(f'ур. {s["Level"]}')) + div(f'color: {TXT}', e(s['Desc'])) + sub('ВНЕШНИЙ ВИД') + div(f'color: {TXT}', e(s['Appearance'])) + sp('flex: 1','') + div('display: flex; gap: 6px', btn('Снять'), btn('Правка'), btn('Выбросить')))
     return div('grid-column: 1 / -1; min-width: 0', owners(True, money(True))) + card(head('ВЕЩЬ','ТИП','','ДАЁТ','') + div('min-height: 0', rows)) + det
-ZN = [('Outerwear','Верхнее'),('Head','Голова'),('Torso','Верх'),('Legs','Низ'),('Underwear','Бельё'),('Feet','Обувь'),('Extra','Прочее')]; ORDER = {k:n for n,(k,_) in enumerate(ZN)}; ZNAME = dict(ZN)
+ZN = [('Head','Голова'),('Outerwear','Верхнее'),('Torso','Верх'),('Legs','Низ'),('Underwear','Бельё'),('Feet','Обувь'),('Extra','Прочее')]; ORDER = {k:n for n,(k,_) in enumerate(ZN)}; ZNAME = dict(ZN)
 HERO = D.simple_outfit(M['Outfit']); hero = lambda full: {**HERO, **(D.HERO_EXTRA if full else {})}
 def cloth(i, n, zone_tag=True, line=True):
     state = sp(f'border: 1px solid #8a94a3; border-radius: 4px; padding: 0 6px; font-size: 11px; white-space: nowrap; {ell}', e(i['State'])) if i.get('State') else ''
@@ -199,6 +199,68 @@ def wardB(d):
     return card(cap(f'НАДЕТО · {len(on)}') + grid('repeat(2, minmax(0, 1fr))', ''.join(cloth(i, 3) for i in on), '12px 20px')) + card(cap(f'СНЯТО · {len(off)}') + ''.join(cloth(i, 2) for i in off))
 who2 = div(f'background: {CARD}; border: 1px solid {LINE}; border-radius: 6px; padding: 7px 12px; display: flex; gap: 8px; grid-column: 1 / -1', chip(v('Name')), chip('Мира Ольхова', True))
 board('WardBfull', 'A · к нему отдельная вкладка Wardrobe · заполнено (пример)', 'Wardrobe', who2 + wardB(D.FAM_OUTFIT), SEP, 'minmax(0, 1.9fr) minmax(0, 1fr)', 'auto minmax(0, 1fr)')
+
+# v2: the clothes lie along the body
+def who3(active): return div(f'background: {CARD}; border: 1px solid {LINE}; border-radius: 6px; padding: 7px 12px; display: flex; gap: 8px; align-items: center', chip(v('Name'), active == 0), chip('Мира Ольхова', active == 1), chip('Торвин'), chip('Ная'))
+def garment(i, n=2):
+    return div(f'min-width: 0; display: flex; flex-direction: column; gap: 2px; {"" if i["Worn"] else "opacity: .78"}', div('display: flex; gap: 8px; align-items: center; min-width: 0', f'<b style="font-size: 12.5px; flex: 1; min-width: 0; line-height: 1.25">{e(i["Name"])}</b>', btn('Снять' if i['Worn'] else 'Надеть')), div(f'font-size: 12px; color: {TXT}; {clamp(n) if n else ""}', e(i['Look'])), div('display: flex', sp('border: 1px solid #8a94a3; border-radius: 4px; padding: 0 6px; font-size: 11px', e(i['State']))) if i.get('State') else '')
+nothing = lambda t: div(f'color: #6f7a89; font-size: 12px', t)
+def ladder(d):
+    cols = '66px minmax(0, 1.6fr) minmax(0, 1fr)'
+    on, off = srt(d, True), srt(d, False)
+    out = div(f'display: grid; grid-template-columns: {cols}; gap: 22px; flex: none', sp('',''), cap(f'НАДЕТО · {len(on)}'), cap(f'В ГАРДЕРОБЕ · {len(off)}'))
+    for z,name in ZN:
+        a = [i for i in on if i['Slot']==z]; b = [i for i in off if i['Slot']==z]
+        out += div(f'flex: {"1 1 auto" if a or b else "none"}; display: grid; grid-template-columns: {cols}; gap: 22px; border-top: 1px solid {LINE}; padding: 7px 0 {"5px" if a or b else "7px"}',
+            sp(f'font-size: 12px; font-weight: 700; color: {"#e5e9f0" if a else "#6f7a89"}', name),
+            grid(f'repeat({min(2, len(a))}, minmax(0, 1fr))', ''.join(garment(i, 3) for i in a), '8px 22px', 'align-content: start') if a else nothing('пусто'),
+            grid('minmax(0, 1fr)', ''.join(garment(i, 1) for i in b), '8px', 'align-content: start') if b else nothing('—'))
+    return card(out, 'gap: 0; padding-bottom: 6px')
+def doll(d, name):
+    on, off = srt(d, True), srt(d, False)
+    def slot(z, area, note=''):
+        here = [i for i in on if i['Slot']==z]
+        edge = f'border: 1px solid {LINE}; background: {CARD}' if here else f'border: 1.5px dashed {LINE}; background: transparent'
+        return div(f'grid-area: {area}; {edge}; border-radius: 6px; padding: 8px 11px; display: flex; flex-direction: column; gap: 7px; min-width: 0; min-height: 0', cap(ZNAME[z].upper(), note), ''.join(garment(i, 3) for i in here) if here else nothing('пусто'))
+    grow = lambda z: 1 + sum(1 for i in on if i['Slot']==z)
+    part = lambda z, note='', g=None: slot(z, 'auto', note).replace('grid-area: auto;', f'flex: {grow(z) if g is None else g} 1 auto;', 1)
+    pic = div(f'flex: 4 1 0; min-height: 0; border: 1.5px dashed {EDGE}; border-radius: 6px; display: grid; place-items: center; color: {DIM}; text-align: center', 'портрет<br>того, кто выбран')
+    body = grid('minmax(0, .82fr) minmax(0, 1.2fr) minmax(0, 1fr)', col(pic + part('Outerwear', 'поверх', 1)) + col(part('Head') + part('Torso') + part('Legs') + part('Feet')) + col(part('Underwear', 'под одеждой') + part('Extra')), '6px', 'min-height: 0')
+    rows = ''
+    for z,nm in ZN:
+        here = [i for i in off if i['Slot']==z]
+        if here: rows += div('display: flex; flex-direction: column; gap: 6px', sub(nm.upper()), ''.join(div(f'border-top: 1px solid {LINE}; padding-top: 6px', garment(i, 2)) for i in here))
+    return body + card(cap(f'В ГАРДЕРОБЕ · {len(off)}') + (rows or nothing('снятой одежды нет')))
+def flag(i): return sp(f'border: 1px solid #8a94a3; border-radius: 4px; padding: 0 6px; font-size: 11px; white-space: nowrap; flex: none', e(i['State'])) if i.get('State') else ''
+mini = lambda t: sp(f'border: 1px solid {EDGE}; border-radius: 5px; padding: 0 7px; font-size: 11px; line-height: 17px; color: {DIM}; flex: none; white-space: nowrap', t)
+def piece(i, lines, act, pad='6px'):
+    """Name with its mark, the description under it, the action on the right."""
+    look = '' if not lines else div(f'font-size: 12px; color: {TXT if i["Worn"] else DIM}; {clamp(lines) if lines > 1 else ell}', e(i['Look']))
+    return div('min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; align-items: center', div('min-width: 0', div('display: flex; gap: 8px; align-items: center; min-width: 0', f'<b style="font-size: 12.5px; font-weight: {600 if lines else 400}; {ell}">{e(i["Name"])}</b>', flag(i)), look), (btn if lines else mini)(act))
+def zones(items, lines, act, cols=1, empty=True, count=False):
+    out = ''
+    for z,name in ZN:
+        here = [i for i in items if i['Slot']==z]
+        if not here and not empty: continue
+        label = sp(f'font-size: 12px; font-weight: 700; color: {"#e5e9f0" if here else "#6f7a89"}', name + (f' <span style="font-weight: 400; color: {DIM}">{len(here)}</span>' if count else ''))
+        out += div(f'border-top: 1px solid {LINE}; padding: {"6px" if lines else "5px"} 0; display: grid; grid-template-columns: {78 if count else 62}px minmax(0, 1fr); column-gap: 10px', label, grid(f'repeat({cols}, minmax(0, 1fr))', ''.join(piece(i, lines, act) for i in here) or nothing('ничего'), f'{"6px" if lines else "1px"} 20px'))
+    return div('flex: 1; min-height: 0; overflow: hidden; display: flex; flex-direction: column', out)
+def wornPane(on, note=''): return card(cap(f'НАДЕТО · {len(on)}', note) + zones(on, 3 if len(on) <= 6 else 2 if len(on) <= 9 else 1, 'Снять'))
+def storePane(off, pickz=None):
+    tab = lambda t,n,on: sp(f'border: 1px solid {"#8a94a3" if on else LINE}; border-radius: 10px; padding: 0 8px; font-size: 11.5px; white-space: nowrap; {"background: #2b323d; font-weight: 600" if on else "color: "+DIM}', f'{t} {n}')
+    dense = len(off) > 12
+    head = div('display: flex; gap: 5px; align-items: center; flex: none', sp(f'font-size: 10.5px; font-weight: 700; letter-spacing: .08em; color: {DIM}; white-space: nowrap; flex: 1', f'В ГАРДЕРОБЕ · {len(off)}'), *([tab('Всё', len(off), not pickz)] + [tab(nm, sum(1 for i in off if i['Slot']==z), z==pickz) for z,nm in ZN if any(i['Slot']==z for i in off)] if dense else []))
+    show = [i for i in off if pickz in (None, i['Slot'])]
+    return card(head + zones(show, 0 if dense and len(show) > 12 else 1 if dense else 2, 'Надеть', 2 if dense else 1, False, dense and not pickz))
+def wardList(d, pickz=None):
+    on, off = srt(d, True), srt(d, False)
+    if not off: return div('grid-column: 1 / -1; min-height: 0; display: grid', wornPane(on, 'снятой одежды нет'))
+    return wornPane(on) + storePane(off, pickz)
+top = lambda n: div('grid-column: 1 / -1', who3(n))
+solo = div('grid-column: 1 / -1', div(f'background: {CARD}; border: 1px solid {LINE}; border-radius: 6px; padding: 7px 12px; display: flex; gap: 8px', chip(v('Name'), True)))
+for f,t,body in (('WardBig','3 · полный гардероб: 12 надето, 39 снято', top(1) + wardList(D.BIG_OUTFIT)), ('WardBigU','3 · нажато «Бельё»', top(1) + wardList(D.BIG_OUTFIT, 'Underwear')), ('WardMid','3 · обычный объём', top(1) + wardList(D.FAM_OUTFIT)), ('WardMe','3 · твои данные', solo + wardList(HERO))):
+    board(f, t, 'Wardrobe', body, SEP, 'minmax(0, .8fr) minmax(0, 1.2fr)' if 'Big' in f else 'minmax(0, 1fr) minmax(0, 1fr)', 'auto minmax(0, 1fr)')
+board('Ward2', '2 · слоты на фигуре · заполнено (пример)', 'Wardrobe', div('grid-column: 1 / -1', who3(1)) + doll(D.FAM_OUTFIT, 'Мира Ольхова'), SEP, 'minmax(0, 2.25fr) minmax(0, 1fr)', 'auto minmax(0, 1fr)')
 
 # ─── Familiars ───────────────────────────────────────────────────────────────
 STATUS = {'Apprentice Familiar': 'договор ученичества', 'Official Familiar': 'официальный фамильяр', 'Non-Familiar': 'без договора'}; SEV = {'low':'слабо','moderate':'заметно','high':'сильно'}
@@ -240,6 +302,22 @@ def famB():
             + div(f'border-top: 1px solid {LINE}; padding-top: 7px; display: flex; flex-wrap: wrap; gap: 5px', *[chip(e(k)) for k,_,_ in f.kit()][:4]), 'gap: 8px; overflow: hidden')
     return one(F1) + one(F3) + one(F2)
 board('FamA', 'A · один фамильяр на весь экран · заполнено (пример)', 'Familiars', famA(), cols='236px minmax(0, 1fr)')
+def famCard(f, on, wide=True):
+    here = f.v('Is_present'); hp = 100*f.v('Hp_curr')/f.v('Hp_max')
+    tag = sp('border: 1px solid #8a94a3; border-radius: 4px; padding: 0 5px; font-size: 10.5px; flex: none', 'в бою') if f.v('Is_in_battle_team') else ''
+    return div(f'{"flex: 1 1 0" if wide else "flex: none"}; min-width: 0; display: flex; gap: 10px; align-items: center; border-radius: 6px; padding: 6px 11px; border: 1px solid {"#c3cad5" if on else LINE}; background: {"#2b323d" if on else CARD}; {"" if here else "opacity: .62"}', face(f.name, 34),
+        div('flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px', div('display: flex; gap: 8px; align-items: center; min-width: 0', f'<b style="font-size: 13.5px; {ell}; flex: 1">{e(f.name)}</b>', tag), div(f'font-size: 11.5px; color: {DIM}; {ell}', e(f.v('Location'))), div('display: flex', bar(hp, 4))))
+def famMain(f, named):
+    line = sp(f'color: {DIM}; {ell}', e(f'{f.who()} · {f.lvl()} · {STATUS[f.v("Familiar_Status")]}'))
+    head = card(div('display: flex; align-items: center; gap: 16px', f'<b style="font-size: 17px; white-space: nowrap">{e(f.name)}</b>' if named else '', line, sp('flex: 1',''), tick('рядом', True), tick('в бою', False)), 'flex: none; padding: 8px 12px')
+    r2 = grid('minmax(0, 1.25fr) minmax(0, 1fr)', card(cap('ТЕЛО') + grid('minmax(0, 1fr) minmax(0, 1fr)', div('display: flex; flex-direction: column; justify-content: space-between', f.bars()) + div('display: flex; flex-direction: column; gap: 5px', f.needs()), '6px 22px')) + card(cap('ХАРАКТЕРИСТИКИ') + f.nums()), '6px', 'flex: none')
+    r3 = grid('minmax(0, 1fr) minmax(0, 1.25fr)', card(cap('ОТНОШЕНИЕ К ГЕРОЮ', f.r['Dynamic']) + f.rel()) + card(cap('НАСТРОЙ И СОСТОЯНИЕ') + f.mood()), '6px', 'flex: none')
+    kit = card(cap(f'НАВЫКИ, ТАЛАНТЫ, ЭФФЕКТЫ · {len(f.kit())}') + grid('repeat(3, minmax(0, 1fr))', ''.join(entry(*x) for x in f.kit()), '8px 20px'), 'flex: 1')
+    return col(head + r2 + r3 + kit)
+def famSide(f): return div(f'flex: 1; min-height: 0; border: 1.5px dashed {EDGE}; border-radius: 6px; display: grid; place-items: center; color: {DIM}; text-align: center', 'портрет<br>✎ сменить') + card(cap('ЛИЧНОЕ') + div('display: flex; flex-direction: column; gap: 4px', f.personal(), pair('Секрет', 'с 90 привязанности')) + div(f'border-top: 1px solid {LINE}; padding-top: 5px; font-size: 12px', sp(f'color: {DIM}', 'Волосы: '), e(f.v('CurrentHairstyle'))), 'flex: none')
+pick = div('grid-column: 1 / -1; min-width: 0; display: flex; gap: 6px', famCard(F1, True), famCard(F3, False), famCard(F2, False))
+board('FamS1', 'A1 · карточки сверху · заполнено (пример)', 'Familiars', pick + col(famSide(F1)) + famMain(F1, False), SEP, '236px minmax(0, 1fr)', 'auto minmax(0, 1fr)')
+board('FamS2', 'A2 · список слева · заполнено (пример)', 'Familiars', col(famCard(F1, True, False) + famCard(F3, False, False) + famCard(F2, False, False) + famSide(F1)) + famMain(F1, True), SEP, '236px minmax(0, 1fr)')
 board('FamB', 'B · все рядом, без переключения · заполнено (пример)', 'Familiars', famB(), cols='repeat(3, minmax(0, 1fr))')
 
 # ─── World, People ───────────────────────────────────────────────────────────
@@ -266,5 +344,7 @@ def worldB(full):
 board('WorldA', 'A · только мир, люди отдельной вкладкой · заполнено (пример)', 'World', worldA(), SEP, 'minmax(0, 1.9fr) minmax(0, 1fr)')
 board('PeopleA', 'A · вкладка People · заполнено (пример)', 'People', people(True), SEP)
 board('WorldBfull', 'B · мир и люди вместе · заполнено (пример)', 'World', worldB(True), cols='minmax(0, 1fr) minmax(0, 1fr)')
+def lst2(title, items): return card(cap(f'{title} · {len(items)}') + ''.join(entry(a, d, REP.get(r,'') if r else '', 4) for a,d,r in items), 'flex: none') if items else ''
+board('World2', 'A без карты и недвижимости · заполнено (пример)', 'World', col(lst2('СОБЫТИЯ', pad(D.EVENTS)) + lst2('ФРАКЦИИ', pad(D.FACTIONS))) + col(lst2('МЕСТА', D.PLACES) + lst2('РУИНЫ', pad(D.RUINS))), SEP, 'repeat(2, minmax(0, 1fr))')
 json.dump(BOARDS, open(OUT+'/../boards.json','w',encoding='utf-8'), ensure_ascii=False)
 print(len(BOARDS), 'boards')

@@ -15,7 +15,7 @@ export default async (p) => {
   // local upload in chat A
   await p.locator('.img-edit-btn[data-save-leaf="Image"]').first().click(); await p.waitForTimeout(300);
   const chooser = p.waitForEvent('filechooser');
-  await ed.locator('button', { hasText: 'Browse Local File' }).click();
+  await ed.locator('button', { hasText: 'Выбрать файл' }).click();
   await (await chooser).setFiles('/home/claude/scratch/red.png'); await p.waitForTimeout(1500);
   const keys = await p.evaluate(() => Object.keys(localStorage).filter(k => /image/i.test(k)));
   console.log('local image keys:', keys);
