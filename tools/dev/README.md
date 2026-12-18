@@ -56,6 +56,8 @@ node drive.mjs ./steps/s_restart.mjs x.png        # Lumiverse перезапущ
 PHASE=new node drive.mjs ./steps/s_outfit.mjs x.png  # одежда: снять/надеть, ходы новым и старым пресетом (PHASE=old на прошлой сборке создаёт чат)
 ```
 
+Пресет проверяется так: `PRESET=<файл.json> node drive.mjs ./steps/s_preset.mjs x.png` импортирует его через интерфейс, играет ход и оставляет в `last-request.json` ровно то, что ушло модели.
+
 ## 4. Быстрый стенд без Lumiverse (`harness/`)
 
 Рисует `renderLegacyStatusMenu` из `dist/` с подставленным стейтом — удобно для пустых и переполненных случаев.

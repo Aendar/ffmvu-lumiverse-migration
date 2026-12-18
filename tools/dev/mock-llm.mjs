@@ -4,11 +4,13 @@
 // plus ".rN" for the Nth reply to the same text (regenerate / swipe).
 // "ход 3 patch: [{...}]" makes the reply carry those operations as well.
 import http from 'node:http';
+import fs from 'node:fs';
 const seen = new Map();
 http.createServer((req, res) => {
   let raw = ''; req.on('data', c => raw += c); req.on('end', () => {
     if (req.url.includes('/models')) { res.setHeader('content-type', 'application/json'); return res.end(JSON.stringify({ data: [{ id: 'mock', object: 'model' }] })); }
     let body = {}; try { body = JSON.parse(raw); } catch {}
+    fs.writeFileSync('last-request.json', JSON.stringify(body, null, 1)); // the exact prompt, for checking presets
     const text = m => typeof m?.content === 'string' ? m.content : (m?.content ?? []).map(x => x.text ?? '').join('');
     const users = (body.messages ?? []).filter(m => m.role === 'user').map(text);
     const tag = [...users].reverse().map(t => /ход\s+([\w-]+)/i.exec(t)?.[1]).find(Boolean) ?? '0';
