@@ -1,4 +1,4 @@
-import { normalizeState, normalizeStateV158, normalizeStateV160 } from './state-normalize.js';
+import { normalizeState, normalizeStateV158, normalizeStateV160, normalizeStateV170 } from './state-normalize.js';
 import { asArray, asRecord, clone, isRecord, lower, text, tupleValue } from './domain/value-utils.js';
 function recordTurn(record) {
     if (!isRecord(record))
@@ -184,9 +184,17 @@ function buildModernPromptView(state, options) {
 export function buildPromptViewV160(input, options = {}) {
     return buildModernPromptView(normalizeStateV160(input), options);
 }
-/** Current 1.7 projection. Filtering is temporarily disabled so MODEL_STATE receives every persistent record. */
+/** Frozen 1.7 projection for existing journal nodes. */
+export function buildPromptViewV170(input, options = {}) {
+    return buildUnfilteredPromptView(normalizeStateV170(input), options);
+}
+/** Current 1.8 projection: the 1.7 view over the flat outfits. */
 export function buildPromptView(input, options = {}) {
-    const prepared = buildModernPromptView(normalizeState(input), options);
+    return buildUnfilteredPromptView(normalizeState(input), options);
+}
+/** Filtering is temporarily disabled so MODEL_STATE receives every persistent record. */
+function buildUnfilteredPromptView(normalized, options) {
+    const prepared = buildModernPromptView(normalized, options);
     const { state, view } = prepared;
     const narrative = state.Narrative;
     const viewNarrative = asRecord(view.Narrative);

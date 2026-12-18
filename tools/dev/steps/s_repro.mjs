@@ -8,7 +8,7 @@ export default async (p) => {
   await p.goto('http://127.0.0.1:7860/chat/' + chatId, { waitUntil: 'networkidle' }); await p.waitForTimeout(2000);
   await p.locator('button[title="FF + MVU StatusMenu"]').click(); await p.waitForTimeout(1500);
   await p.getByText('Variables', { exact: true }).first().click(); await p.waitForTimeout(500);
-  for (const k of ['Outfit','Worn','Рубаха']) { await p.locator('#tab-variables summary', { hasText: k }).first().click(); await p.waitForTimeout(250); }
+  for (const k of ['Outfit','Рубаха']) { await p.locator('#tab-variables summary', { hasText: k }).first().click(); await p.waitForTimeout(250); }
   const probe = () => p.evaluate(() => {
     const host = document.querySelector('.ffsm-legacy-host'); const sh = host.shadowRoot;
     const scrollers = [...sh.querySelectorAll('*')].filter(e => e.scrollHeight > e.clientHeight + 5 && /(auto|scroll)/.test(getComputedStyle(e).overflowY));

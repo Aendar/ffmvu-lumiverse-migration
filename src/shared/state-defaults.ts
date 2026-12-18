@@ -66,6 +66,7 @@ function createCurrentDefault(): FFMVUState {
     Arousal: 0,
     LastPhysAt: { Date: String((world.Date as unknown[])[0] ?? ''), Time: String((world.Time as unknown[])[0] ?? '') },
   };
+  mainchar.Outfit = {};
   state.MVUStatMenu_DB_Ver = STATE_SCHEMA_VERSION;
   return state as unknown as FFMVUState;
 }

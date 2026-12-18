@@ -53,6 +53,7 @@ node drive.mjs ./steps/s_branch.mjs x.png         # ветка чата: пра�
 node drive.mjs ./steps/s_enter.mjs x.png          # вход в чат с главной, как у владельца
 node drive.mjs ./steps/s_socket.mjs x.png         # сокет отвалился во время входа в чат
 node drive.mjs ./steps/s_restart.mjs x.png        # Lumiverse перезапущен под открытой вкладкой
+PHASE=new node drive.mjs ./steps/s_outfit.mjs x.png  # одежда: снять/надеть, ходы новым и старым пресетом (PHASE=old на прошлой сборке создаёт чат)
 ```
 
 ## 4. Быстрый стенд без Lumiverse (`harness/`)

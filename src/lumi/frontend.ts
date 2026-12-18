@@ -6,6 +6,7 @@ import type { SpindleFrontendContextLite } from './spindle-lite.js';
 import {
   statusCompactObject,
   statusCoreBudget,
+  statusGarments,
   statusHphOverview,
   statusItems,
   statusNumber,
@@ -13,6 +14,7 @@ import {
   statusOwners,
   statusPath,
   statusText,
+  type StatusGarment,
   type StatusOwner,
 } from './statusmenu-model.js';
 import { renderLegacyStatusMenu, type LegacyStatusTab } from './statusmenu-legacy-view.js';
@@ -100,7 +102,7 @@ function htmlDetails(record: MutableRecord): string {
 type NoticeKind = 'info' | 'busy' | 'ok' | 'error';
 
 const INTENT_LABELS: Record<string, string> = {
-  'outfit.move': 'Переодеваю',
+  'outfit.wear': 'Переодеваю',
   'equipment.equip': 'Экипирую',
   'equipment.unequip': 'Снимаю экипировку',
   'inventory.delete': 'Удаляю предмет',
@@ -1128,26 +1130,20 @@ export function setup(ctx: SpindleFrontendContextLite) {
     return content;
   }
 
-  function outfitItem(
-    owner: StatusOwner,
-    side: 'Worn' | 'Wardrobe',
-    key: string,
-    raw: unknown,
-  ): HTMLElement {
-    const record = valueRecord(raw);
+  function outfitItem(owner: StatusOwner, garment: StatusGarment): HTMLElement {
     const item = make('div', 'ffsm-item');
     const main = make('div');
-    main.appendChild(make('div', 'ffsm-item-name', statusText(record.Name, key)));
+    main.appendChild(make('div', 'ffsm-item-name', garment.name));
     const badges = make('div', 'ffsm-badges');
-    for (const badgeKey of ['Slot', 'Layer']) if (record[badgeKey]) badges.appendChild(make('span', 'ffsm-badge', statusText(record[badgeKey])));
+    badges.appendChild(make('span', 'ffsm-badge', garment.slot));
     main.appendChild(badges);
     const actions = make('div', 'ffsm-item-actions');
-    const action = make('button', 'ffsm-btn ffsm-btn-pink', side === 'Worn' ? 'Remove' : 'Wear');
+    const action = make('button', 'ffsm-btn ffsm-btn-pink', garment.worn ? 'Remove' : 'Wear');
     action.disabled = mutationDisabled();
-    action.addEventListener('click', () => sendIntent({ type: 'outfit.move', owner: owner.ref, from: side, itemKey: key }));
+    action.addEventListener('click', () => sendIntent({ type: 'outfit.wear', owner: owner.ref, itemKey: garment.key, worn: !garment.worn }));
     actions.appendChild(action);
     item.append(main, actions);
-    const details = htmlDetails(record);
+    const details = [garment.look, garment.state].filter(Boolean).join(' · ');
     if (details) item.appendChild(make('div', 'ffsm-item-detail', details));
     return item;
   }
@@ -1164,22 +1160,17 @@ export function setup(ctx: SpindleFrontendContextLite) {
     }));
     content.appendChild(ownerBar);
 
-    const outfit = asRecord(owner.record.Outfit);
-    const worn = asRecord(outfit.Worn);
-    const wardrobe = asRecord(outfit.Wardrobe);
+    const garments = statusGarments(owner.record.Outfit);
     const grid = make('div', 'ffsm-grid2');
-    const wornCard = card('Worn · ' + Object.keys(worn).length);
-    const wornList = make('div', 'ffsm-item-list');
-    if (!Object.keys(worn).length) wornList.appendChild(make('div', 'ffsm-empty', 'Nothing worn.'));
-    else for (const [key, raw] of Object.entries(worn)) wornList.appendChild(outfitItem(owner, 'Worn', key, raw));
-    wornCard.appendChild(wornList);
-
-    const wardrobeCard = card('Wardrobe · ' + Object.keys(wardrobe).length);
-    const wardrobeList = make('div', 'ffsm-item-list');
-    if (!Object.keys(wardrobe).length) wardrobeList.appendChild(make('div', 'ffsm-empty', 'Wardrobe is empty.'));
-    else for (const [key, raw] of Object.entries(wardrobe)) wardrobeList.appendChild(outfitItem(owner, 'Wardrobe', key, raw));
-    wardrobeCard.appendChild(wardrobeList);
-    grid.append(wornCard, wardrobeCard);
+    const column = (title: string, items: StatusGarment[], emptyText: string): HTMLElement => {
+      const box = card(title + ' · ' + items.length);
+      const list = make('div', 'ffsm-item-list');
+      if (!items.length) list.appendChild(make('div', 'ffsm-empty', emptyText));
+      for (const garment of items) list.appendChild(outfitItem(owner, garment));
+      box.appendChild(list);
+      return box;
+    };
+    grid.append(column('Worn', garments.filter(item => item.worn), 'Nothing worn.'), column('Wardrobe', garments.filter(item => !item.worn), 'Wardrobe is empty.'));
     content.appendChild(grid);
     return content;
   }

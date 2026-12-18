@@ -15,19 +15,13 @@ function assert(value, message) {
         throw new Error('ASSERT: ' + message);
     passed += 1;
 }
-function clothing(name, slot, layer) {
-    return { Name: name, Type: 'Clothing', Slot: slot, Layer: layer, Placement: slot, Color: '', Material: '', Appearance: '', Condition: 'good', Arrangement: 'worn' };
-}
 async function main() {
     const base = createDefaultState();
-    base.Mainchar.Outfit.Initialized = true;
-    base.Mainchar.Outfit.Worn.cap = clothing('Шапка', 'Head', 'Base');
-    base.Mainchar.Outfit.Wardrobe.hat = clothing('Шляпа', 'Head', 'Base');
-    const dressed = applyGuiIntent(base, { type: 'outfit.move', owner: { kind: 'player' }, from: 'Wardrobe', itemKey: 'hat' });
-    assert(Boolean(dressed.Mainchar.Outfit.Worn.hat) && !dressed.Mainchar.Outfit.Worn.cap, 'Wardrobe -> Worn replaces same Slot+Layer');
-    assert(Boolean(dressed.Mainchar.Outfit.Wardrobe.cap), 'displaced worn item returns to Wardrobe');
-    const restored = applyGuiIntent(dressed, { type: 'outfit.move', owner: { kind: 'player' }, from: 'Worn', itemKey: 'hat' });
-    assert(Boolean(restored.Mainchar.Outfit.Wardrobe.hat) && !restored.Mainchar.Outfit.Worn.hat, 'Worn -> Wardrobe moves item back atomically');
+    base.Mainchar.Outfit.hat = { Name: 'Шляпа (Серая)', Slot: 'Head', Look: 'войлок; широкие поля', Worn: false };
+    const dressed = applyGuiIntent(base, { type: 'outfit.wear', owner: { kind: 'player' }, itemKey: 'hat', worn: true });
+    assert(dressed.Mainchar.Outfit.hat.Worn === true && dressed.Mainchar.Outfit.hat.Look === 'войлок; широкие поля', 'dressing changes only Worn');
+    const restored = applyGuiIntent(dressed, { type: 'outfit.wear', owner: { kind: 'player' }, itemKey: 'hat', worn: false });
+    assert(JSON.stringify(restored) === JSON.stringify(base), 'undressing puts the same garment back');
     const gear = createDefaultState();
     gear.Mainchar.Inventory.sword = { Name: 'Меч', Type: 'Weapon', Slot: 'Hand', Qty: 2, StrBonus: 2, WeaponDamage: 3 };
     const equipped = applyGuiIntent(gear, { type: 'equipment.equip', sourceOwner: { kind: 'player' }, targetOwner: { kind: 'player' }, itemKey: 'sword' });

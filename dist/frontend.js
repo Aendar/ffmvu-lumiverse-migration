@@ -53,8 +53,8 @@ const VARIABLE_DYNAMIC_COLLECTION_PATTERNS = [
     ['Mainchar', 'Buffs'],
     ['Mainchar', 'Ailments'],
     ['Mainchar', 'Conditions'],
-    ['Mainchar', 'Outfit', 'Worn'],
-    ['Mainchar', 'Outfit', 'Wardrobe'],
+    ['Mainchar', 'Outfit'],
+    ['Mainchar', 'Outfit', '*'],
     ['Mainchar', 'Real_estate', 'Estates'],
     ['Mainchar', 'Real_estate', 'Buildings'],
     ['Mainchar', 'Real_estate', 'Assets'],
@@ -68,8 +68,8 @@ const VARIABLE_DYNAMIC_COLLECTION_PATTERNS = [
     ['Familiar', '*', 'MentalStates'],
     ['Familiar', '*', 'InnerThreads'],
     ['Familiar', '*', 'Spells'],
-    ['Familiar', '*', 'Outfit', 'Worn'],
-    ['Familiar', '*', 'Outfit', 'Wardrobe'],
+    ['Familiar', '*', 'Outfit'],
+    ['Familiar', '*', 'Outfit', '*'],
     ['Narrative', 'GM_Notes', 'Active'],
     ['Narrative', 'GM_Notes', 'Archive'],
     ['Narrative', 'WorldSim', 'Threads'],
@@ -246,6 +246,21 @@ export function statusLegacyDeletePath(owner, relativeListPath, itemKey) {
     return owner.kind === 'player'
         ? ['Mainchar', parts[0], itemKey]
         : ['Familiar', owner.id, parts[0], itemKey];
+}
+const STATUS_SLOT_LABELS = {
+    Outerwear: 'верхнее', Head: 'голова', Torso: 'верх', Legs: 'низ', Underwear: 'бельё', Feet: 'обувь', Extra: 'прочее',
+};
+/** Garments of one actor, dressed from the outside in and from the head down. */
+export function statusGarments(outfit) {
+    const order = Object.keys(STATUS_SLOT_LABELS);
+    return Object.entries(asRecord(outfit))
+        .filter(([, raw]) => isRecord(raw))
+        .map(([key, raw]) => {
+        const item = asRecord(raw);
+        return { key, name: statusText(item.Name, key), slot: statusText(item.Slot, 'Extra'), look: statusText(item.Look, ''), state: statusText(item.State, ''), worn: item.Worn === true };
+    })
+        .sort((a, b) => order.indexOf(a.slot) - order.indexOf(b.slot) || a.name.localeCompare(b.name, 'ru'))
+        .map(item => ({ ...item, slot: STATUS_SLOT_LABELS[item.slot] ?? item.slot }));
 }
 
 // ---- bundled from dist/src/lumi/statusmenu-legacy-template.js ----
@@ -913,8 +928,6 @@ const OV_GRADIENTS = {
     reserve: ['#ffffff', '#dce9ed'],
     arousal: ['#ff80ab', '#fc8bd5'],
 };
-const OV_SLOT_ORDER = { Head: 0, Torso: 1, Legs: 2, Feet: 3, Extra: 4 };
-const OV_LAYER_ORDER = { Underwear: 0, Base: 1, Outerwear: 2 };
 export const OVERVIEW_CSS = `
   #tab-tab-1.tab-content.active { display:flex; flex-direction:column; }
   .ov-defs { position:absolute; width:0; height:0; overflow:hidden; }
@@ -1272,21 +1285,17 @@ function ovKit(state) {
             chip.title = entry.cause;
         condLine.appendChild(chip);
     }
-    const worn = Object.values(asRecord(asRecord(main.Outfit).Worn))
-        .filter(isRecord)
-        .sort((a, b) => (OV_SLOT_ORDER[statusText(a.Slot, '')] ?? 9) - (OV_SLOT_ORDER[statusText(b.Slot, '')] ?? 9)
-        || (OV_LAYER_ORDER[statusText(a.Layer, '')] ?? 9) - (OV_LAYER_ORDER[statusText(b.Layer, '')] ?? 9))
-        .map(item => statusText(item.Name, '').trim())
-        .filter(Boolean);
+    const worn = statusGarments(main.Outfit).filter(item => item.worn);
     const wornBox = ovEl('div', 'ov-col');
     wornBox.style.gap = '3px';
     wornBox.appendChild(ovEl('div', 'ov-cap', 'Надето'));
     const list = ovEl('div', 'ov-list');
     if (!worn.length)
         list.appendChild(ovEl('span', 'ov-muted', 'ничего'));
-    for (const name of worn) {
-        const line = ovEl('span', 'ov-ellip', name);
-        line.title = name;
+    for (const item of worn) {
+        // The column is narrow: the colour in brackets stays in the hint.
+        const line = ovEl('span', 'ov-ellip', item.name.replace(/\s*\([^()]*\)$/, '') || item.name);
+        line.title = [item.name, item.look, item.state].filter(Boolean).join('\n');
         list.appendChild(line);
     }
     wornBox.appendChild(list);
@@ -1601,8 +1610,6 @@ const EMPTY_TEXT = {
     inventory: 'Empty inventory',
     'equipment-action': 'Nothing equipped',
 };
-const OUTFIT_SLOT_ORDER = { Head: 0, Torso: 1, Legs: 2, Feet: 3, Extra: 4 };
-const OUTFIT_LAYER_ORDER = { Underwear: 0, Base: 1, Outerwear: 2 };
 const PLACEHOLDER_IMAGE = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 300 200'%3E%3Crect fill='%23e0e0e0' width='300' height='200'/%3E%3Ctext x='50%25' y='50%25' text-anchor='middle' dy='0.3em' fill='%23999' font-size='16' font-family='sans-serif'%3ENo Image%3C/text%3E%3C/svg%3E";
 const LOCAL_IMAGE_PREFIX = 'mzsb_img_';
 function record(value) {
@@ -2896,85 +2903,61 @@ function renderWardrobe(shadow, options) {
             tabs.appendChild(button);
         }
         const owner = statusOwnerById(options.state, selected);
-        const outfit = record(owner.record.Outfit);
-        const worn = record(outfit.Worn);
-        const wardrobe = record(outfit.Wardrobe);
-        status.textContent = outfit.Initialized ? 'Наряд зафиксирован' : 'Будет создан моделью при следующем RP-ходе';
+        const garments = statusGarments(owner.record.Outfit);
+        const worn = garments.filter(item => item.worn);
+        const stored = garments.filter(item => !item.worn);
+        status.textContent = garments.length ? 'Наряд записан' : 'Будет создан моделью при следующем RP-ходе';
         if (wornCount)
-            wornCount.textContent = String(Object.keys(worn).length);
+            wornCount.textContent = String(worn.length);
         if (wardrobeCount)
-            wardrobeCount.textContent = String(Object.keys(wardrobe).length);
-        const sort = (source) => Object.entries(source).sort((left, right) => {
-            const a = record(left[1]);
-            const b = record(right[1]);
-            return (OUTFIT_SLOT_ORDER[statusText(a.Slot, '')] ?? 99) - (OUTFIT_SLOT_ORDER[statusText(b.Slot, '')] ?? 99)
-                || (OUTFIT_LAYER_ORDER[statusText(a.Layer, '')] ?? 99) - (OUTFIT_LAYER_ORDER[statusText(b.Layer, '')] ?? 99)
-                || statusText(a.Name, left[0]).localeCompare(statusText(b.Name, right[0]), 'ru');
-        });
-        const bucket = (container, source, from) => {
+            wardrobeCount.textContent = String(stored.length);
+        const fill = (container, items, emptyText) => {
             container.replaceChildren();
-            const entries = sort(source);
-            if (!entries.length) {
+            if (!items.length) {
                 const empty = document.createElement('div');
                 empty.className = 'outfit-empty';
-                empty.textContent = from === 'Worn' ? 'Одежда ещё не зафиксирована' : 'Нет запасной одежды';
+                empty.textContent = emptyText;
                 container.appendChild(empty);
                 return;
             }
-            for (const [key, raw] of entries) {
-                const item = record(raw);
+            for (const item of items) {
                 const card = document.createElement('div');
                 card.className = 'outfit-item';
                 const main = document.createElement('div');
                 main.className = 'outfit-item-main';
                 const name = document.createElement('div');
                 name.className = 'outfit-item-name';
-                name.textContent = statusText(item.Name, key);
+                name.textContent = item.name;
                 const badges = document.createElement('div');
                 badges.className = 'outfit-badges';
-                for (const badgeValue of [item.Slot || 'Extra', item.Layer || 'Base', item.Slot === 'Extra' ? item.Placement : null]) {
-                    if (!badgeValue)
-                        continue;
-                    const badge = document.createElement('span');
-                    badge.className = 'outfit-badge';
-                    badge.textContent = statusText(badgeValue);
-                    badges.appendChild(badge);
-                }
+                const badge = document.createElement('span');
+                badge.className = 'outfit-badge';
+                badge.textContent = item.slot;
+                badges.appendChild(badge);
                 main.append(name, badges);
                 const action = document.createElement('button');
                 action.type = 'button';
                 action.className = 'outfit-action';
-                action.textContent = from === 'Worn' ? 'Снять' : 'Надеть';
+                action.textContent = item.worn ? 'Снять' : 'Надеть';
                 action.disabled = options.mutationDisabled;
                 action.addEventListener('click', event => {
                     event.stopPropagation();
-                    options.onIntent({ type: 'outfit.move', owner: owner.ref, from, itemKey: key });
+                    options.onIntent({ type: 'outfit.wear', owner: owner.ref, itemKey: item.key, worn: !item.worn });
                 });
                 card.append(main, action);
-                const identity = [item.Color, item.Material].filter(Boolean).map(value => statusText(value));
-                const descriptions = [];
-                if (identity.length)
-                    descriptions.push(identity.join(' · '));
-                if (item.Appearance)
-                    descriptions.push(statusText(item.Appearance));
-                if (descriptions.length) {
+                for (const [textValue, className] of [[item.look, 'outfit-item-detail'], [item.state, 'outfit-item-detail outfit-item-state']]) {
+                    if (!textValue)
+                        continue;
                     const detail = document.createElement('div');
-                    detail.className = 'outfit-item-detail';
-                    detail.textContent = descriptions.join(' — ');
-                    card.appendChild(detail);
-                }
-                const stateParts = [item.Condition, from === 'Worn' ? item.Arrangement : undefined].filter(Boolean).map(value => statusText(value));
-                if (stateParts.length) {
-                    const detail = document.createElement('div');
-                    detail.className = 'outfit-item-detail outfit-item-state';
-                    detail.textContent = stateParts.join(' · ');
+                    detail.className = className;
+                    detail.textContent = textValue;
                     card.appendChild(detail);
                 }
                 container.appendChild(card);
             }
         };
-        bucket(wornList, worn, 'Worn');
-        bucket(wardrobeList, wardrobe, 'Wardrobe');
+        fill(wornList, worn, garments.length ? 'Ничего не надето' : 'Одежда ещё не записана');
+        fill(wardrobeList, stored, 'Снятой одежды нет');
     };
     draw();
 }
@@ -3344,7 +3327,7 @@ function htmlDetails(record) {
     return parts.join(' · ');
 }
 const INTENT_LABELS = {
-    'outfit.move': 'Переодеваю',
+    'outfit.wear': 'Переодеваю',
     'equipment.equip': 'Экипирую',
     'equipment.unequip': 'Снимаю экипировку',
     'inventory.delete': 'Удаляю предмет',
@@ -4392,23 +4375,20 @@ export function setup(ctx) {
         }
         return content;
     }
-    function outfitItem(owner, side, key, raw) {
-        const record = valueRecord(raw);
+    function outfitItem(owner, garment) {
         const item = make('div', 'ffsm-item');
         const main = make('div');
-        main.appendChild(make('div', 'ffsm-item-name', statusText(record.Name, key)));
+        main.appendChild(make('div', 'ffsm-item-name', garment.name));
         const badges = make('div', 'ffsm-badges');
-        for (const badgeKey of ['Slot', 'Layer'])
-            if (record[badgeKey])
-                badges.appendChild(make('span', 'ffsm-badge', statusText(record[badgeKey])));
+        badges.appendChild(make('span', 'ffsm-badge', garment.slot));
         main.appendChild(badges);
         const actions = make('div', 'ffsm-item-actions');
-        const action = make('button', 'ffsm-btn ffsm-btn-pink', side === 'Worn' ? 'Remove' : 'Wear');
+        const action = make('button', 'ffsm-btn ffsm-btn-pink', garment.worn ? 'Remove' : 'Wear');
         action.disabled = mutationDisabled();
-        action.addEventListener('click', () => sendIntent({ type: 'outfit.move', owner: owner.ref, from: side, itemKey: key }));
+        action.addEventListener('click', () => sendIntent({ type: 'outfit.wear', owner: owner.ref, itemKey: garment.key, worn: !garment.worn }));
         actions.appendChild(action);
         item.append(main, actions);
-        const details = htmlDetails(record);
+        const details = [garment.look, garment.state].filter(Boolean).join(' · ');
         if (details)
             item.appendChild(make('div', 'ffsm-item-detail', details));
         return item;
@@ -4425,27 +4405,19 @@ export function setup(ctx) {
             render();
         }));
         content.appendChild(ownerBar);
-        const outfit = asRecord(owner.record.Outfit);
-        const worn = asRecord(outfit.Worn);
-        const wardrobe = asRecord(outfit.Wardrobe);
+        const garments = statusGarments(owner.record.Outfit);
         const grid = make('div', 'ffsm-grid2');
-        const wornCard = card('Worn · ' + Object.keys(worn).length);
-        const wornList = make('div', 'ffsm-item-list');
-        if (!Object.keys(worn).length)
-            wornList.appendChild(make('div', 'ffsm-empty', 'Nothing worn.'));
-        else
-            for (const [key, raw] of Object.entries(worn))
-                wornList.appendChild(outfitItem(owner, 'Worn', key, raw));
-        wornCard.appendChild(wornList);
-        const wardrobeCard = card('Wardrobe · ' + Object.keys(wardrobe).length);
-        const wardrobeList = make('div', 'ffsm-item-list');
-        if (!Object.keys(wardrobe).length)
-            wardrobeList.appendChild(make('div', 'ffsm-empty', 'Wardrobe is empty.'));
-        else
-            for (const [key, raw] of Object.entries(wardrobe))
-                wardrobeList.appendChild(outfitItem(owner, 'Wardrobe', key, raw));
-        wardrobeCard.appendChild(wardrobeList);
-        grid.append(wornCard, wardrobeCard);
+        const column = (title, items, emptyText) => {
+            const box = card(title + ' · ' + items.length);
+            const list = make('div', 'ffsm-item-list');
+            if (!items.length)
+                list.appendChild(make('div', 'ffsm-empty', emptyText));
+            for (const garment of items)
+                list.appendChild(outfitItem(owner, garment));
+            box.appendChild(list);
+            return box;
+        };
+        grid.append(column('Worn', garments.filter(item => item.worn), 'Nothing worn.'), column('Wardrobe', garments.filter(item => !item.worn), 'Wardrobe is empty.'));
         content.appendChild(grid);
         return content;
     }

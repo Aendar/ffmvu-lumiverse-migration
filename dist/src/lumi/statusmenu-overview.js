@@ -1,5 +1,5 @@
 import { asRecord, isRecord, tupleValue } from '../shared/domain/value-utils.js';
-import { familiarDisplayName, statusText } from './statusmenu-model.js';
+import { familiarDisplayName, statusGarments, statusText } from './statusmenu-model.js';
 const OV_SVG_NS = 'http://www.w3.org/2000/svg';
 const ovLastFill = new Map();
 const OV_HEART = 'M26 46 C20 41 5 32 5 19 C5 11 11 6 17 6 C21 6 24 8 26 12 C28 8 31 6 35 6 C41 6 47 11 47 19 C47 32 32 41 26 46Z';
@@ -25,8 +25,6 @@ const OV_GRADIENTS = {
     reserve: ['#ffffff', '#dce9ed'],
     arousal: ['#ff80ab', '#fc8bd5'],
 };
-const OV_SLOT_ORDER = { Head: 0, Torso: 1, Legs: 2, Feet: 3, Extra: 4 };
-const OV_LAYER_ORDER = { Underwear: 0, Base: 1, Outerwear: 2 };
 export const OVERVIEW_CSS = `
   #tab-tab-1.tab-content.active { display:flex; flex-direction:column; }
   .ov-defs { position:absolute; width:0; height:0; overflow:hidden; }
@@ -384,21 +382,17 @@ function ovKit(state) {
             chip.title = entry.cause;
         condLine.appendChild(chip);
     }
-    const worn = Object.values(asRecord(asRecord(main.Outfit).Worn))
-        .filter(isRecord)
-        .sort((a, b) => (OV_SLOT_ORDER[statusText(a.Slot, '')] ?? 9) - (OV_SLOT_ORDER[statusText(b.Slot, '')] ?? 9)
-        || (OV_LAYER_ORDER[statusText(a.Layer, '')] ?? 9) - (OV_LAYER_ORDER[statusText(b.Layer, '')] ?? 9))
-        .map(item => statusText(item.Name, '').trim())
-        .filter(Boolean);
+    const worn = statusGarments(main.Outfit).filter(item => item.worn);
     const wornBox = ovEl('div', 'ov-col');
     wornBox.style.gap = '3px';
     wornBox.appendChild(ovEl('div', 'ov-cap', 'Надето'));
     const list = ovEl('div', 'ov-list');
     if (!worn.length)
         list.appendChild(ovEl('span', 'ov-muted', 'ничего'));
-    for (const name of worn) {
-        const line = ovEl('span', 'ov-ellip', name);
-        line.title = name;
+    for (const item of worn) {
+        // The column is narrow: the colour in brackets stays in the hint.
+        const line = ovEl('span', 'ov-ellip', item.name.replace(/\s*\([^()]*\)$/, '') || item.name);
+        line.title = [item.name, item.look, item.state].filter(Boolean).join('\n');
         list.appendChild(line);
     }
     wornBox.appendChild(list);

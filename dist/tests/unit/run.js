@@ -48,7 +48,7 @@ const normalized = normalizeState({
         Scene: { ...base.Narrative.Scene, PresentNPCs: ['Evelyn'] },
     },
 });
-assert(!('Cloak' in normalized.Mainchar.Outfit.Worn), 'outfit tombstone removed');
+equal(normalized.Mainchar.Outfit, { Cloak_2: { Name: 'Cloak (black)', Slot: 'Outerwear', Look: '', Worn: false } }, 'old outfit buckets become one flat record without tombstones');
 equal(normalized.Narrative.NextNpcId, 5, 'NextNpcId advanced after highest stable NPC id');
 equal(normalized.Narrative.Scene.PresentNPCs, ['npc_0004'], 'scene alias canonicalized');
 const rel = normalized.Narrative.Relationships.user_npc_0004;
@@ -90,11 +90,13 @@ equal(prepared.state.Narrative.Scene.Changed, false, 'returned state consumes Sc
 const projectionRegistry = createProjectionRegistry();
 assert(Boolean(projectionRegistry.get('FFMVU-1.5.8')), 'legacy projection registered by explicit version');
 assert(Boolean(projectionRegistry.get('FFMVU-1.6.0')), 'frozen v1.6 projection registered by explicit version');
-assert(Boolean(projectionRegistry.get('FFMVU-1.7.0')), 'current projection registered by explicit version');
+assert(Boolean(projectionRegistry.get('FFMVU-1.7.0')), 'frozen v1.7 projection registered by explicit version');
+assert(Boolean(projectionRegistry.get('FFMVU-1.8.0')), 'current projection registered by explicit version');
 const reducerRegistry = createReducerRegistry();
 assert(Boolean(reducerRegistry.get('FFMVU-1.5.8')), 'legacy reducer registered by explicit version');
 assert(Boolean(reducerRegistry.get('FFMVU-1.6.0')), 'frozen v1.6 reducer registered by explicit version');
-assert(Boolean(reducerRegistry.get('FFMVU-1.7.0')), 'current reducer registered by explicit version');
+assert(Boolean(reducerRegistry.get('FFMVU-1.7.0')), 'frozen v1.7 reducer registered by explicit version');
+assert(Boolean(reducerRegistry.get('FFMVU-1.8.0')), 'current reducer registered by explicit version');
 assert(normalizeClock('6:07') === '06:07', 'clock normalizes H:MM');
 const started = applyGameStartPayload(createDefaultState(), {
     date: 'Day 2', time: '6:07', weather: 'Rain', location: 'Gate', name: 'Player', age: '20', gender: 'M', race: 'Human',

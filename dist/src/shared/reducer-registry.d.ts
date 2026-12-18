@@ -14,5 +14,7 @@ export declare class ReducerRegistry {
 export declare const legacyReducerV158: ReducerImplementation;
 /** Frozen 1.6 implementation for existing journal nodes. */
 export declare const reducerV160: ReducerImplementation;
-export declare const currentReducerV170: ReducerImplementation;
+/** Frozen 1.7 implementation for existing journal nodes. */
+export declare const reducerV170: ReducerImplementation;
+export declare const currentReducerV180: ReducerImplementation;
 export declare function createReducerRegistry(): ReducerRegistry;

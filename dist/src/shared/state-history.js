@@ -1,3 +1,4 @@
+import { wornGarments } from './domain/outfit.js';
 import { asRecord, isRecord, text, tupleValue } from './domain/value-utils.js';
 const MAINCHAR_STAT_KEYS = [
     'Level', 'Exp', 'Core-points',
@@ -57,7 +58,7 @@ function actorSignals(state) {
     for (const [actorId, actor] of Object.entries(actors)) {
         addCollectionSignals(out, 'Inventory', actorId, actor.Inventory);
         addCollectionSignals(out, 'Equipment', actorId, actor.Equipment);
-        addCollectionSignals(out, 'Outfit', actorId, asRecord(actor.Outfit).Worn);
+        addCollectionSignals(out, 'Outfit', actorId, wornGarments(actor.Outfit));
         addCollectionSignals(out, 'Buffs', actorId, actor.Buffs);
         addCollectionSignals(out, 'Ailments', actorId, actor.Ailments);
         const physiology = asRecord(actor.Physiology);

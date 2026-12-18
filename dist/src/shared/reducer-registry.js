@@ -1,6 +1,6 @@
-import { CURRENT_REDUCER_VERSION, LEGACY_REDUCER_VERSION, V160_REDUCER_VERSION } from './state-schema.js';
-import { normalizeState, normalizeStateV158, normalizeStateV160 } from './state-normalize.js';
-import { validateState, validateStateV158, validateStateV160 } from './state-validate.js';
+import { CURRENT_REDUCER_VERSION, LEGACY_REDUCER_VERSION, V160_REDUCER_VERSION, V170_REDUCER_VERSION } from './state-schema.js';
+import { normalizeState, normalizeStateV158, normalizeStateV160, normalizeStateV170 } from './state-normalize.js';
+import { validateState, validateStateV158, validateStateV160, validateStateV170 } from './state-validate.js';
 const UNKNOWN_REDUCER = 'Unknown reducer version: ';
 /** The state was written by a newer build than this one (the extension was rolled back). */
 export function isUnknownReducerVersion(error) {
@@ -31,7 +31,13 @@ export const reducerV160 = {
     normalize: normalizeStateV160,
     validate: validateStateV160,
 };
-export const currentReducerV170 = {
+/** Frozen 1.7 implementation for existing journal nodes. */
+export const reducerV170 = {
+    version: V170_REDUCER_VERSION,
+    normalize: normalizeStateV170,
+    validate: validateStateV170,
+};
+export const currentReducerV180 = {
     version: CURRENT_REDUCER_VERSION,
     normalize: normalizeState,
     validate: validateState,
@@ -40,7 +46,8 @@ export function createReducerRegistry() {
     const registry = new ReducerRegistry();
     registry.register(legacyReducerV158);
     registry.register(reducerV160);
-    registry.register(currentReducerV170);
+    registry.register(reducerV170);
+    registry.register(currentReducerV180);
     return registry;
 }
 //# sourceMappingURL=reducer-registry.js.map

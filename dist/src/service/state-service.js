@@ -13,6 +13,7 @@ import { ScopeMutex } from './scope-mutex.js';
 import { applyGameStartPayload } from '../shared/domain/gamestart.js';
 import { extractLegacyImport } from '../shared/domain/snapshot.js';
 import { applyGuiIntent, buildGuiIntentPatch, buildStatePatch } from '../shared/domain/gui-intents.js';
+import { translateOutfitOperations } from '../shared/domain/outfit.js';
 import { reconcileModelEquipmentState } from '../shared/domain/equipment-reconciliation.js';
 import { EQUIPMENT_RECONCILIATION_VERSION } from '../shared/domain/equipment-rules.js';
 const HPH_SCENE_ROOT = '/Narrative/Scene/HPH';
@@ -425,7 +426,7 @@ export class StateService {
             kind: 'migration',
             anchor: structuredClone(input.anchor),
             requestId: input.requestId,
-            note: 'automatic-schema-upgrade-v1.7',
+            note: 'automatic-schema-upgrade-v1.8',
             reducerVersion: CURRENT_REDUCER_VERSION,
             projectionVersion: CURRENT_PROJECTION_VERSION,
             promptProtocolVersion: 'ffmvu-model-state-v1',
@@ -524,7 +525,8 @@ export class StateService {
             try {
                 assertPatchResourceLimits(rawPatch);
                 assertModelOperationPolicy(rawPatch);
-                const patchWithStructuralParents = withRequiredModelStructuralParents(parent.state, rawPatch);
+                const currentPatch = parentArtifact.value.reducerVersion === CURRENT_REDUCER_VERSION ? translateOutfitOperations(parent.state, rawPatch) : rawPatch;
+                const patchWithStructuralParents = withRequiredModelStructuralParents(parent.state, currentPatch);
                 for (const rawOperation of patchWithStructuralParents) {
                     const operations = canonicalizeIncomingModelOperation(workingState, rawOperation);
                     for (const operation of operations) {

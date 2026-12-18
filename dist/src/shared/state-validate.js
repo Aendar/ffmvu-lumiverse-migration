@@ -1,4 +1,5 @@
 import { REQUIRED_MAINCHAR_TUPLES, REQUIRED_WORLD_TUPLES } from './state-schema.js';
+import { validateOutfit } from './domain/outfit.js';
 import { asArray, asRecord, isLabeledTuple, isRecord, lower, text } from './domain/value-utils.js';
 const SEVERITIES = new Set(['low', 'moderate', 'high']);
 function validateCommonState(state) {
@@ -191,8 +192,8 @@ function validateHphGeometry(value, path, errors) {
         }
     }
 }
-/** Current 1.7 validation. Normalization removes retired state before validation. */
-export function validateState(state) {
+/** Frozen 1.7 validation, retained exactly for historic replay. */
+export function validateStateV170(state) {
     const errors = validateStateV160(state);
     if (!isRecord(state))
         return [...new Set(errors)];
@@ -211,6 +212,18 @@ export function validateState(state) {
         }
     }
     validateHphGeometry(asRecord(state.Narrative).Scene && asRecord(asRecord(state.Narrative).Scene).HPH, 'Narrative.Scene.HPH', errors);
+    return [...new Set(errors)];
+}
+/** Current 1.8 validation. Normalization removes retired state before validation. */
+export function validateState(state) {
+    const errors = validateStateV170(state);
+    if (!isRecord(state))
+        return errors;
+    validateOutfit(asRecord(state.Mainchar).Outfit, 'Mainchar.Outfit', errors);
+    for (const [id, raw] of Object.entries(asRecord(state.Familiar))) {
+        if (isRecord(raw))
+            validateOutfit(raw.Outfit, 'Familiar.' + id + '.Outfit', errors);
+    }
     return [...new Set(errors)];
 }
 export function assertValidState(state) {

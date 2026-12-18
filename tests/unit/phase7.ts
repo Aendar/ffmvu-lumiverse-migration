@@ -19,21 +19,13 @@ function main(): void {
   assert(stamp.date === '1 июня, среда' && stamp.time === '11:00', 'narrative timestamp is derived only from in-world World.Date/World.Time');
 
   const same = structuredClone(base);
-  same.Mainchar.Outfit.Worn['Шапка'] = {
-    Name: 'Шапка', Type: 'Clothing', Slot: 'Head', Layer: 'Base',
-    Placement: 'голова', Color: 'серая', Material: 'шерсть',
-    Appearance: 'простая шапка', Condition: 'intact', Arrangement: 'надета',
-  };
+  same.Mainchar.Outfit['Шапка'] = { Name: 'Шапка (Серая)', Slot: 'Head', Look: 'шерсть; простая', Worn: true };
   const sameFinal = structuredClone(same);
   assert(computeRecentChanges(same, sameFinal) === null, 'net change model suppresses reverted/intermediate GUI activity when final state equals last delivered state');
 
   const outfitAfter = structuredClone(same);
-  delete outfitAfter.Mainchar.Outfit.Worn['Шапка'];
-  outfitAfter.Mainchar.Outfit.Worn['Шляпа'] = {
-    Name: 'Колдовская шляпа', Type: 'Clothing', Slot: 'Head', Layer: 'Outerwear',
-    Placement: 'голова', Color: 'оливковый', Material: 'сукно',
-    Appearance: 'широкополая шляпа', Condition: 'intact', Arrangement: 'надета',
-  };
+  outfitAfter.Mainchar.Outfit['Шапка'].Worn = false;
+  outfitAfter.Mainchar.Outfit['Шляпа'] = { Name: 'Колдовская шляпа (Оливковая)', Slot: 'Head', Look: 'сукно; широкие поля', Worn: true };
   outfitAfter.World.Time[0] = '11:08';
   const outfitDiff = computeRecentChanges(same, outfitAfter);
   const playerOutfit = outfitDiff?.Outfit?.player as Record<string, unknown> | undefined;

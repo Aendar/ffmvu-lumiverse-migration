@@ -13,11 +13,19 @@ export interface WorldState extends MutableRecord {
   Weather: LabeledValue<string>;
 }
 
-export interface OutfitState extends MutableRecord {
-  Initialized: boolean;
-  Worn: MutableRecord;
-  Wardrobe: MutableRecord;
+export interface GarmentState extends MutableRecord {
+  /** Colour goes into the name: "Чулки до бедра (Тёмно-оливковые)". */
+  Name: string;
+  Slot: string;
+  /** Material, cut and finish; written once. */
+  Look: string;
+  /** Present only while something lasting is wrong: stained, torn, soaked. */
+  State?: string;
+  Worn: boolean;
 }
+
+/** Every garment the actor owns, worn or not. */
+export type OutfitState = Record<string, GarmentState>;
 
 /** Persistent general physiology. Values are deliberately coarse (0–10). */
 export interface PhysiologyState extends MutableRecord {
@@ -171,14 +179,17 @@ export interface LegacyFFMVUState extends Omit<FFMVUState, 'Mainchar' | 'Familia
 
 export type PromptView = MutableRecord;
 
-export const STATE_SCHEMA_VERSION = 'FFMVU-1.7.0';
+export const STATE_SCHEMA_VERSION = 'FFMVU-1.8.0';
 export const LEGACY_REDUCER_VERSION = 'FFMVU-1.5.8';
 export const LEGACY_PROJECTION_VERSION = 'FFMVU-1.5.8';
 /** Frozen 1.6 semantics, retained for historic commit replay. */
 export const V160_REDUCER_VERSION = 'FFMVU-1.6.0';
 export const V160_PROJECTION_VERSION = 'FFMVU-1.6.0';
-export const CURRENT_REDUCER_VERSION = 'FFMVU-1.7.0';
-export const CURRENT_PROJECTION_VERSION = 'FFMVU-1.7.0';
+/** Frozen 1.7 semantics, retained for historic commit replay. */
+export const V170_REDUCER_VERSION = 'FFMVU-1.7.0';
+export const V170_PROJECTION_VERSION = 'FFMVU-1.7.0';
+export const CURRENT_REDUCER_VERSION = 'FFMVU-1.8.0';
+export const CURRENT_PROJECTION_VERSION = 'FFMVU-1.8.0';
 
 export const REQUIRED_WORLD_TUPLES = ['Date', 'Time', 'Location', 'Weather'] as const;
 export const REQUIRED_MAINCHAR_TUPLES = [

@@ -1,6 +1,7 @@
 import type { FFMVUState, LegacyFFMVUState, LegacyNarrativeState, MutableRecord } from './state-schema.js';
-import { LEGACY_REDUCER_VERSION, STATE_SCHEMA_VERSION, V160_REDUCER_VERSION } from './state-schema.js';
+import { LEGACY_REDUCER_VERSION, STATE_SCHEMA_VERSION, V160_REDUCER_VERSION, V170_REDUCER_VERSION } from './state-schema.js';
 import { createLegacyDefaultState, DEFAULT_STATE_V160, LEGACY_DEFAULT_STATE } from './state-defaults.js';
+import { flattenOutfit } from './domain/outfit.js';
 import { asArray, asRecord, clamp, clone, isRecord, lower, text, tupleValue, uniqueStrings } from './domain/value-utils.js';
 
 const CLOTHING_SLOTS = new Set(['Head', 'Torso', 'Legs', 'Feet', 'Extra']);
@@ -486,8 +487,8 @@ function normalizeHph(value: unknown): MutableRecord | undefined {
   return Object.keys(normalized).length ? normalized : undefined;
 }
 
-/** Current 1.7 normalization: general physiology is persistent; HPH is geometry only. */
-export function normalizeState(input: unknown): FFMVUState {
+/** Frozen 1.7 normalization: general physiology is persistent; HPH is geometry only. */
+export function normalizeStateV170(input: unknown): FFMVUState {
   const v160 = normalizeStateV160(input);
   const raw = clone(v160) as unknown as MutableRecord;
   const world = asRecord(raw.World);
@@ -526,6 +527,16 @@ export function normalizeState(input: unknown): FFMVUState {
   else delete scene.HPH;
   narrative.Scene = scene;
   raw.Narrative = narrative;
-  raw.MVUStatMenu_DB_Ver = STATE_SCHEMA_VERSION;
+  raw.MVUStatMenu_DB_Ver = V170_REDUCER_VERSION;
   return raw as unknown as FFMVUState;
+}
+
+/** Current 1.8 normalization: clothes are one flat record per actor, see domain/outfit.ts. */
+export function normalizeState(input: unknown): FFMVUState {
+  const state = normalizeStateV170(input);
+  for (const actor of [state.Mainchar, ...Object.values(asRecord(state.Familiar))]) {
+    if (isRecord(actor)) actor.Outfit = flattenOutfit(actor.Outfit);
+  }
+  state.MVUStatMenu_DB_Ver = STATE_SCHEMA_VERSION;
+  return state;
 }

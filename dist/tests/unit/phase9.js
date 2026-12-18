@@ -14,7 +14,7 @@ function main() {
         Name: ['Эвелин', 'Name'],
         Inventory: { dagger: { Name: 'Кинжал', Type: 'Weapon', Slot: 'Hand', Qty: 1 } },
         Equipment: {},
-        Outfit: { Initialized: true, Worn: {}, Wardrobe: {} },
+        Outfit: {},
     };
     const owners = statusOwners(state);
     assert(owners.length === 2 && owners[0].id === 'player' && owners[1].id === 'familiar:evelyn', 'StatusMenu owner model includes player then familiars');

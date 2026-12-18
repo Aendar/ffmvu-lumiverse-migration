@@ -20,10 +20,10 @@ export type GuiEditableFields = Record<string, JsonValue>;
 export type GuiWorldCalcSection = 'Factions' | 'Locations' | 'Ruins' | 'Events';
 export type GuiRealEstateSection = 'Estates' | 'Buildings' | 'Assets';
 export type GuiIntent = {
-    type: 'outfit.move';
+    type: 'outfit.wear';
     owner: GuiOwnerRef;
-    from: 'Worn' | 'Wardrobe';
     itemKey: string;
+    worn: boolean;
 } | {
     type: 'inventory.delete';
     owner: GuiOwnerRef;

@@ -48,3 +48,13 @@ export declare function statusCoreBudget(values: {
 };
 export declare function statusCompactObject(value: unknown, maxEntries?: number): Array<[string, string]>;
 export declare function statusLegacyDeletePath(owner: GuiOwnerRef | null, relativeListPath: string, itemKey: string): string[] | null;
+export interface StatusGarment {
+    key: string;
+    name: string;
+    slot: string;
+    look: string;
+    state: string;
+    worn: boolean;
+}
+/** Garments of one actor, dressed from the outside in and from the head down. */
+export declare function statusGarments(outfit: unknown): StatusGarment[];

@@ -1,5 +1,5 @@
 import { canonicalStringify } from '../hashing.js';
-import { asRecord, clone, isRecord, text } from './value-utils.js';
+import { asRecord, clone, isRecord } from './value-utils.js';
 import { applyEquipmentIntent } from './gui-intents/equipment.js';
 import { isGuiVariableCoupledDomainPath, isGuiVariableDynamicCollectionPath } from './gui-variable-policy.js';
 function isOwnerRef(value) {
@@ -72,9 +72,9 @@ function assertEditableFields(value, label) {
 export function assertGuiIntent(value) {
     if (!isRecord(value) || typeof value.type !== 'string')
         throw new Error('GUI_INTENT_INVALID');
-    if (value.type === 'outfit.move') {
-        if (!isOwnerRef(value.owner) || !['Worn', 'Wardrobe'].includes(String(value.from)) || typeof value.itemKey !== 'string' || !value.itemKey) {
-            throw new Error('GUI_INTENT_INVALID_OUTFIT_MOVE');
+    if (value.type === 'outfit.wear') {
+        if (!isOwnerRef(value.owner) || typeof value.itemKey !== 'string' || !value.itemKey || typeof value.worn !== 'boolean') {
+            throw new Error('GUI_INTENT_INVALID_OUTFIT_WEAR');
         }
         return;
     }
@@ -219,40 +219,11 @@ function familiarFlagSet(state, intent) {
     const familiar = ownerRecord(state, { kind: 'familiar', id: intent.familiarId });
     setScalarPreservingTuple(familiar, intent.field, intent.value);
 }
-function uniqueKey(record, preferred, separator) {
-    if (!Object.prototype.hasOwnProperty.call(record, preferred))
-        return preferred;
-    let index = 2;
-    while (Object.prototype.hasOwnProperty.call(record, preferred + separator + index))
-        index += 1;
-    return preferred + separator + index;
-}
-function moveOutfit(state, intent) {
-    const owner = ownerRecord(state, intent.owner);
-    if (!isRecord(owner.Outfit))
-        owner.Outfit = { Initialized: false, Worn: {}, Wardrobe: {} };
-    const outfit = owner.Outfit;
-    const worn = requireCollection(outfit, 'Worn', true);
-    const wardrobe = requireCollection(outfit, 'Wardrobe', true);
-    const source = intent.from === 'Worn' ? worn : wardrobe;
-    const target = intent.from === 'Worn' ? wardrobe : worn;
-    const rawItem = source[intent.itemKey];
-    if (!isRecord(rawItem))
+function wearOutfit(state, intent) {
+    const item = asRecord(ownerRecord(state, intent.owner).Outfit)[intent.itemKey];
+    if (!isRecord(item))
         throw new Error('GUI_OUTFIT_ITEM_NOT_FOUND: ' + intent.itemKey);
-    const item = clone(rawItem);
-    if (intent.from === 'Wardrobe' && text(item.Slot) !== 'Extra') {
-        for (const [wornKey, wornRaw] of Object.entries(worn)) {
-            if (!isRecord(wornRaw))
-                continue;
-            if (wornRaw.Slot !== item.Slot || wornRaw.Layer !== item.Layer)
-                continue;
-            wardrobe[uniqueKey(wardrobe, wornKey, '_')] = clone(wornRaw);
-            delete worn[wornKey];
-        }
-    }
-    target[uniqueKey(target, intent.itemKey, '_')] = item;
-    delete source[intent.itemKey];
-    outfit.Initialized = true;
+    item.Worn = intent.worn;
 }
 function inventoryDelete(state, intent) {
     const inventory = requireCollection(ownerRecord(state, intent.owner), 'Inventory', false);
@@ -433,8 +404,8 @@ export function applyGuiIntent(input, intent) {
     if (intent.type === 'equipment.equip' || intent.type === 'equipment.unequip')
         return applyEquipmentIntent(input, intent);
     const state = clone(input);
-    if (intent.type === 'outfit.move')
-        moveOutfit(state, intent);
+    if (intent.type === 'outfit.wear')
+        wearOutfit(state, intent);
     else if (intent.type === 'inventory.delete')
         inventoryDelete(state, intent);
     else if (intent.type === 'image.set')

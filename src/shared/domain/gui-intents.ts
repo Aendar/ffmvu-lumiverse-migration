@@ -22,7 +22,7 @@ export type GuiWorldCalcSection = 'Factions' | 'Locations' | 'Ruins' | 'Events';
 export type GuiRealEstateSection = 'Estates' | 'Buildings' | 'Assets';
 
 export type GuiIntent =
-  | { type: 'outfit.move'; owner: GuiOwnerRef; from: 'Worn' | 'Wardrobe'; itemKey: string }
+  | { type: 'outfit.wear'; owner: GuiOwnerRef; itemKey: string; worn: boolean }
   | { type: 'inventory.delete'; owner: GuiOwnerRef; itemKey: string }
   | { type: 'equipment.equip'; sourceOwner: GuiOwnerRef; targetOwner: GuiOwnerRef; itemKey: string }
   | { type: 'equipment.unequip'; owner: GuiOwnerRef; equipmentKey: string }
@@ -107,9 +107,9 @@ function assertEditableFields(value: unknown, label: string): asserts value is G
 
 export function assertGuiIntent(value: unknown): asserts value is GuiIntent {
   if (!isRecord(value) || typeof value.type !== 'string') throw new Error('GUI_INTENT_INVALID');
-  if (value.type === 'outfit.move') {
-    if (!isOwnerRef(value.owner) || !['Worn', 'Wardrobe'].includes(String(value.from)) || typeof value.itemKey !== 'string' || !value.itemKey) {
-      throw new Error('GUI_INTENT_INVALID_OUTFIT_MOVE');
+  if (value.type === 'outfit.wear') {
+    if (!isOwnerRef(value.owner) || typeof value.itemKey !== 'string' || !value.itemKey || typeof value.worn !== 'boolean') {
+      throw new Error('GUI_INTENT_INVALID_OUTFIT_WEAR');
     }
     return;
   }
@@ -247,37 +247,10 @@ function familiarFlagSet(state: FFMVUState, intent: Extract<GuiIntent, { type: '
   setScalarPreservingTuple(familiar, intent.field, intent.value);
 }
 
-function uniqueKey(record: MutableRecord, preferred: string, separator: string): string {
-  if (!Object.prototype.hasOwnProperty.call(record, preferred)) return preferred;
-  let index = 2;
-  while (Object.prototype.hasOwnProperty.call(record, preferred + separator + index)) index += 1;
-  return preferred + separator + index;
-}
-
-function moveOutfit(state: FFMVUState, intent: Extract<GuiIntent, { type: 'outfit.move' }>): void {
-  const owner = ownerRecord(state, intent.owner);
-  if (!isRecord(owner.Outfit)) owner.Outfit = { Initialized: false, Worn: {}, Wardrobe: {} };
-  const outfit = owner.Outfit as MutableRecord;
-  const worn = requireCollection(outfit, 'Worn', true);
-  const wardrobe = requireCollection(outfit, 'Wardrobe', true);
-  const source = intent.from === 'Worn' ? worn : wardrobe;
-  const target = intent.from === 'Worn' ? wardrobe : worn;
-  const rawItem = source[intent.itemKey];
-  if (!isRecord(rawItem)) throw new Error('GUI_OUTFIT_ITEM_NOT_FOUND: ' + intent.itemKey);
-  const item = clone(rawItem);
-
-  if (intent.from === 'Wardrobe' && text(item.Slot) !== 'Extra') {
-    for (const [wornKey, wornRaw] of Object.entries(worn)) {
-      if (!isRecord(wornRaw)) continue;
-      if (wornRaw.Slot !== item.Slot || wornRaw.Layer !== item.Layer) continue;
-      wardrobe[uniqueKey(wardrobe, wornKey, '_')] = clone(wornRaw);
-      delete worn[wornKey];
-    }
-  }
-
-  target[uniqueKey(target, intent.itemKey, '_')] = item;
-  delete source[intent.itemKey];
-  outfit.Initialized = true;
+function wearOutfit(state: FFMVUState, intent: Extract<GuiIntent, { type: 'outfit.wear' }>): void {
+  const item = asRecord(ownerRecord(state, intent.owner).Outfit)[intent.itemKey];
+  if (!isRecord(item)) throw new Error('GUI_OUTFIT_ITEM_NOT_FOUND: ' + intent.itemKey);
+  item.Worn = intent.worn;
 }
 
 function inventoryDelete(state: FFMVUState, intent: Extract<GuiIntent, { type: 'inventory.delete' }>): void {
@@ -454,7 +427,7 @@ function variableAdd(state: FFMVUState, intent: Extract<GuiIntent, { type: 'vari
 export function applyGuiIntent(input: FFMVUState, intent: GuiIntent): FFMVUState {
   if (intent.type === 'equipment.equip' || intent.type === 'equipment.unequip') return applyEquipmentIntent(input, intent);
   const state = clone(input);
-  if (intent.type === 'outfit.move') moveOutfit(state, intent);
+  if (intent.type === 'outfit.wear') wearOutfit(state, intent);
   else if (intent.type === 'inventory.delete') inventoryDelete(state, intent);
   else if (intent.type === 'image.set') imageSet(state, intent);
   else if (intent.type === 'familiar.flag.set') familiarFlagSet(state, intent);

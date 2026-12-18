@@ -1,6 +1,6 @@
 import type { FFMVUState, MutableRecord } from '../shared/state-schema.js';
 import { asRecord, isRecord, tupleValue } from '../shared/domain/value-utils.js';
-import { familiarDisplayName, statusText } from './statusmenu-model.js';
+import { familiarDisplayName, statusGarments, statusText } from './statusmenu-model.js';
 
 /**
  * Overview tab, layout "A4": world strip on top, hero and outfit on the left,
@@ -50,8 +50,6 @@ const OV_GRADIENTS: Record<OvVesselKind, [string, string]> = {
   arousal: ['#ff80ab', '#fc8bd5'],
 };
 
-const OV_SLOT_ORDER: Record<string, number> = { Head: 0, Torso: 1, Legs: 2, Feet: 3, Extra: 4 };
-const OV_LAYER_ORDER: Record<string, number> = { Underwear: 0, Base: 1, Outerwear: 2 };
 
 export const OVERVIEW_CSS = `
   #tab-tab-1.tab-content.active { display:flex; flex-direction:column; }
@@ -421,20 +419,16 @@ function ovKit(state: FFMVUState): HTMLElement {
     condLine.appendChild(chip);
   }
 
-  const worn = Object.values(asRecord(asRecord(main.Outfit).Worn))
-    .filter(isRecord)
-    .sort((a, b) => (OV_SLOT_ORDER[statusText(a.Slot, '')] ?? 9) - (OV_SLOT_ORDER[statusText(b.Slot, '')] ?? 9)
-      || (OV_LAYER_ORDER[statusText(a.Layer, '')] ?? 9) - (OV_LAYER_ORDER[statusText(b.Layer, '')] ?? 9))
-    .map(item => statusText(item.Name, '').trim())
-    .filter(Boolean);
+  const worn = statusGarments(main.Outfit).filter(item => item.worn);
   const wornBox = ovEl('div', 'ov-col');
   wornBox.style.gap = '3px';
   wornBox.appendChild(ovEl('div', 'ov-cap', 'Надето'));
   const list = ovEl('div', 'ov-list');
   if (!worn.length) list.appendChild(ovEl('span', 'ov-muted', 'ничего'));
-  for (const name of worn) {
-    const line = ovEl('span', 'ov-ellip', name);
-    line.title = name;
+  for (const item of worn) {
+    // The column is narrow: the colour in brackets stays in the hint.
+    const line = ovEl('span', 'ov-ellip', item.name.replace(/\s*\([^()]*\)$/, '') || item.name);
+    line.title = [item.name, item.look, item.state].filter(Boolean).join('\n');
     list.appendChild(line);
   }
   wornBox.appendChild(list);

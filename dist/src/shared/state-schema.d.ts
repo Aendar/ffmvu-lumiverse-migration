@@ -12,11 +12,18 @@ export interface WorldState extends MutableRecord {
     Location: LabeledValue<string>;
     Weather: LabeledValue<string>;
 }
-export interface OutfitState extends MutableRecord {
-    Initialized: boolean;
-    Worn: MutableRecord;
-    Wardrobe: MutableRecord;
+export interface GarmentState extends MutableRecord {
+    /** Colour goes into the name: "Чулки до бедра (Тёмно-оливковые)". */
+    Name: string;
+    Slot: string;
+    /** Material, cut and finish; written once. */
+    Look: string;
+    /** Present only while something lasting is wrong: stained, torn, soaked. */
+    State?: string;
+    Worn: boolean;
 }
+/** Every garment the actor owns, worn or not. */
+export type OutfitState = Record<string, GarmentState>;
 /** Persistent general physiology. Values are deliberately coarse (0–10). */
 export interface PhysiologyState extends MutableRecord {
     Hunger: number;
@@ -178,13 +185,16 @@ export interface LegacyFFMVUState extends Omit<FFMVUState, 'Mainchar' | 'Familia
     Narrative: LegacyNarrativeState;
 }
 export type PromptView = MutableRecord;
-export declare const STATE_SCHEMA_VERSION = "FFMVU-1.7.0";
+export declare const STATE_SCHEMA_VERSION = "FFMVU-1.8.0";
 export declare const LEGACY_REDUCER_VERSION = "FFMVU-1.5.8";
 export declare const LEGACY_PROJECTION_VERSION = "FFMVU-1.5.8";
 /** Frozen 1.6 semantics, retained for historic commit replay. */
 export declare const V160_REDUCER_VERSION = "FFMVU-1.6.0";
 export declare const V160_PROJECTION_VERSION = "FFMVU-1.6.0";
-export declare const CURRENT_REDUCER_VERSION = "FFMVU-1.7.0";
-export declare const CURRENT_PROJECTION_VERSION = "FFMVU-1.7.0";
+/** Frozen 1.7 semantics, retained for historic commit replay. */
+export declare const V170_REDUCER_VERSION = "FFMVU-1.7.0";
+export declare const V170_PROJECTION_VERSION = "FFMVU-1.7.0";
+export declare const CURRENT_REDUCER_VERSION = "FFMVU-1.8.0";
+export declare const CURRENT_PROJECTION_VERSION = "FFMVU-1.8.0";
 export declare const REQUIRED_WORLD_TUPLES: readonly ["Date", "Time", "Location", "Weather"];
 export declare const REQUIRED_MAINCHAR_TUPLES: readonly ["Name", "Age", "Gender", "Race", "Occupation", "Level", "Strength", "Agility", "Constitution", "Intelligence", "Wisdom", "Charisma"];

@@ -11,5 +11,7 @@ export declare class ProjectionRegistry {
 export declare const legacyProjectionV158: ProjectionImplementation;
 /** Frozen 1.6 projection for existing journal nodes. */
 export declare const projectionV160: ProjectionImplementation;
-export declare const currentProjectionV170: ProjectionImplementation;
+/** Frozen 1.7 projection for existing journal nodes. */
+export declare const projectionV170: ProjectionImplementation;
+export declare const currentProjectionV180: ProjectionImplementation;
 export declare function createProjectionRegistry(): ProjectionRegistry;

@@ -61,6 +61,7 @@ function createCurrentDefault() {
         Arousal: 0,
         LastPhysAt: { Date: String(world.Date[0] ?? ''), Time: String(world.Time[0] ?? '') },
     };
+    mainchar.Outfit = {};
     state.MVUStatMenu_DB_Ver = STATE_SCHEMA_VERSION;
     return state;
 }

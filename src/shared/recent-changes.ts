@@ -1,5 +1,6 @@
 import { canonicalStringify } from './hashing.js';
 import type { FFMVUState } from './state-schema.js';
+import { wornGarments } from './domain/outfit.js';
 import { asRecord, isRecord, text, tupleValue } from './domain/value-utils.js';
 
 export interface NarrativeTimestamp {
@@ -64,8 +65,7 @@ function collectionDiff(beforeRaw: unknown, afterRaw: unknown): Record<string, u
         name: itemName(id, b ?? a),
         fields,
         ...(ar.Qty !== undefined || br.Qty !== undefined ? { fromQty: ar.Qty ?? null, toQty: br.Qty ?? null } : {}),
-        ...(ar.Arrangement !== undefined || br.Arrangement !== undefined ? { fromArrangement: ar.Arrangement ?? '', toArrangement: br.Arrangement ?? '' } : {}),
-        ...(ar.Condition !== undefined || br.Condition !== undefined ? { fromCondition: ar.Condition ?? '', toCondition: br.Condition ?? '' } : {}),
+        ...(ar.State !== undefined || br.State !== undefined ? { fromState: ar.State ?? '', toState: br.State ?? '' } : {}),
       });
     }
   }
@@ -137,7 +137,7 @@ function relationshipsDiff(before: FFMVUState, after: FFMVUState): Record<string
 }
 
 export function computeRecentChanges(before: FFMVUState, after: FFMVUState): RecentChangesEnvelope | null {
-  const outfit = perActorCollectionDiff(before, after, actor => asRecord(asRecord(actor.Outfit).Worn));
+  const outfit = perActorCollectionDiff(before, after, actor => wornGarments(actor.Outfit));
   const inventory = perActorCollectionDiff(before, after, actor => actor.Inventory);
   const equipment = perActorCollectionDiff(before, after, actor => actor.Equipment);
   const stats = statsDiff(before, after);

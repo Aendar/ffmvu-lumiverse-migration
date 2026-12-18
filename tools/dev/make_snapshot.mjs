@@ -17,7 +17,7 @@ if (flags.includes('--familiar')) {
     ...structuredClone(npc), ID: id, Aliases: npc.Aliases ?? [],
     Race: ['Human', 'Race'], Level: [1, 'Lv'], Exp: [700, 'Exp'], Is_present: [true, 'Is_present'],
     Hp_curr: [44, 'HP'], Hp_max: [44, 'HP'], Mp_curr: [49, 'MP'], Mp_max: [49, 'MP'], Sta_curr: [30, 'ST'], Sta_max: [90, 'ST'],
-    Outfit: { Initialized: true, Worn: { shirt: { Name: 'Рубаха', Slot: 'Torso', Layer: 'Base' } }, Wardrobe: {} },
+    Outfit: { shirt: { Name: 'Рубаха (Серая)', Slot: 'Torso', Look: 'лён; свободная', Worn: true } },
     Inventory: {}, Equipment: {},
   } };
 }

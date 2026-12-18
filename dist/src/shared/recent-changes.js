@@ -1,4 +1,5 @@
 import { canonicalStringify } from './hashing.js';
+import { wornGarments } from './domain/outfit.js';
 import { asRecord, isRecord, text, tupleValue } from './domain/value-utils.js';
 function same(a, b) {
     if (a === undefined || b === undefined)
@@ -44,8 +45,7 @@ function collectionDiff(beforeRaw, afterRaw) {
                 name: itemName(id, b ?? a),
                 fields,
                 ...(ar.Qty !== undefined || br.Qty !== undefined ? { fromQty: ar.Qty ?? null, toQty: br.Qty ?? null } : {}),
-                ...(ar.Arrangement !== undefined || br.Arrangement !== undefined ? { fromArrangement: ar.Arrangement ?? '', toArrangement: br.Arrangement ?? '' } : {}),
-                ...(ar.Condition !== undefined || br.Condition !== undefined ? { fromCondition: ar.Condition ?? '', toCondition: br.Condition ?? '' } : {}),
+                ...(ar.State !== undefined || br.State !== undefined ? { fromState: ar.State ?? '', toState: br.State ?? '' } : {}),
             });
         }
     }
@@ -119,7 +119,7 @@ function relationshipsDiff(before, after) {
     return Object.keys(out).length ? out : undefined;
 }
 export function computeRecentChanges(before, after) {
-    const outfit = perActorCollectionDiff(before, after, actor => asRecord(asRecord(actor.Outfit).Worn));
+    const outfit = perActorCollectionDiff(before, after, actor => wornGarments(actor.Outfit));
     const inventory = perActorCollectionDiff(before, after, actor => actor.Inventory);
     const equipment = perActorCollectionDiff(before, after, actor => actor.Equipment);
     const stats = statsDiff(before, after);

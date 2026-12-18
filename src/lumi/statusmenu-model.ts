@@ -156,3 +156,22 @@ export function statusLegacyDeletePath(owner: GuiOwnerRef | null, relativeListPa
     ? ['Mainchar', parts[0], itemKey]
     : ['Familiar', owner.id, parts[0], itemKey];
 }
+
+export interface StatusGarment { key: string; name: string; slot: string; look: string; state: string; worn: boolean }
+
+const STATUS_SLOT_LABELS: Record<string, string> = {
+  Outerwear: 'верхнее', Head: 'голова', Torso: 'верх', Legs: 'низ', Underwear: 'бельё', Feet: 'обувь', Extra: 'прочее',
+};
+
+/** Garments of one actor, dressed from the outside in and from the head down. */
+export function statusGarments(outfit: unknown): StatusGarment[] {
+  const order = Object.keys(STATUS_SLOT_LABELS);
+  return Object.entries(asRecord(outfit))
+    .filter(([, raw]) => isRecord(raw))
+    .map(([key, raw]) => {
+      const item = asRecord(raw);
+      return { key, name: statusText(item.Name, key), slot: statusText(item.Slot, 'Extra'), look: statusText(item.Look, ''), state: statusText(item.State, ''), worn: item.Worn === true };
+    })
+    .sort((a, b) => order.indexOf(a.slot) - order.indexOf(b.slot) || a.name.localeCompare(b.name, 'ru'))
+    .map(item => ({ ...item, slot: STATUS_SLOT_LABELS[item.slot] ?? item.slot }));
+}
