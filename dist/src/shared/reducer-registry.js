@@ -1,6 +1,11 @@
 import { CURRENT_REDUCER_VERSION, LEGACY_REDUCER_VERSION, V160_REDUCER_VERSION } from './state-schema.js';
 import { normalizeState, normalizeStateV158, normalizeStateV160 } from './state-normalize.js';
 import { validateState, validateStateV158, validateStateV160 } from './state-validate.js';
+const UNKNOWN_REDUCER = 'Unknown reducer version: ';
+/** The state was written by a newer build than this one (the extension was rolled back). */
+export function isUnknownReducerVersion(error) {
+    return String(error).includes(UNKNOWN_REDUCER);
+}
 export class ReducerRegistry {
     implementations = new Map();
     register(implementation) {
@@ -11,7 +16,7 @@ export class ReducerRegistry {
     get(version) {
         const implementation = this.implementations.get(version);
         if (!implementation)
-            throw new Error('Unknown reducer version: ' + version);
+            throw new Error(UNKNOWN_REDUCER + version);
         return implementation;
     }
 }

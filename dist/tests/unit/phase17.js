@@ -1,7 +1,12 @@
 import { installFakeSpindle, message } from './backend-harness.js';
 import { createDefaultState } from '../../src/shared/state-defaults.js';
 import { createProjectionRegistry } from '../../src/shared/projection-registry.js';
-import { createReducerRegistry } from '../../src/shared/reducer-registry.js';
+import { createReducerRegistry, legacyReducerV158, ReducerRegistry, reducerV160 } from '../../src/shared/reducer-registry.js';
+import { V160_PROJECTION_VERSION, V160_REDUCER_VERSION } from '../../src/shared/state-schema.js';
+import { AnchorStore, TranscriptAttemptStore, VariantIndexStore } from '../../src/persistence/anchor-store.js';
+import { HeadResolver } from '../../src/head-resolver.js';
+import { UserStorageJsonAdapter } from '../../src/lumi/user-storage-adapter.js';
+import { toHostTranscript } from '../../src/lumi/host-adapter.js';
 import { MemoryJsonStorage } from '../../src/persistence/storage-port.js';
 import { StateService } from '../../src/service/state-service.js';
 // State belongs to a message: editing a message never changes it, deleting a
@@ -211,5 +216,30 @@ await remove('h', 'old3');
 await turn('h', 2);
 const frozen = [...host.statuses].reverse().find(status => status.phase === 'frozen' && status.chatId === 'h');
 assert(frozen?.suppressedHistoryMessageCount === 1, 'only surviving pre-import messages are suppressed: ' + frozen?.suppressedHistoryMessageCount);
+// ─── The extension was rolled back: the previous build meets a chat upgraded by the new one ───
+const scope = { userId: 'u1', chatId: 'roll' };
+const hostStorage = new UserStorageJsonAdapter(host.storage, 'u1');
+const previousState = createDefaultState();
+previousState.World.Weather[0] = 'До обновления';
+host.chats.set('roll', [message('greet', 'assistant', 'Начало.')]);
+await new StateService(hostStorage, createReducerRegistry(), createProjectionRegistry()).createGenesis(scope, { state: previousState, reducerVersion: V160_REDUCER_VERSION, projectionVersion: V160_PROJECTION_VERSION });
+await is('roll', 'До обновления', 'the new build upgrades the chat');
+await turn('roll', 1);
+await is('roll', 'П1', 'and plays on in the new schema');
+const oldReducers = new ReducerRegistry();
+oldReducers.register(legacyReducerV158);
+oldReducers.register(reducerV160);
+const oldAnchors = new AnchorStore(hostStorage);
+const oldState = new StateService(hostStorage, oldReducers, createProjectionRegistry());
+const oldResolver = new HeadResolver(oldState.store, oldState.materializer, oldAnchors, new TranscriptAttemptStore(hostStorage), new VariantIndexStore(hostStorage));
+const asOldBuild = async () => oldResolver.resolve(scope, (await oldAnchors.readRoot(scope)).baseNodeId, toHostTranscript(chat('roll')));
+const oldHead = await asOldBuild();
+assert(oldHead.health === 'ok', 'the previous build opens the upgraded chat: ' + oldHead.reason);
+assert((await oldState.materializer.materialize(scope, oldHead.nodeId)).state.World.Weather[0] === 'До обновления', 'and continues from the last state it can read');
+host.chats.set('newer', [message('greet', 'assistant', 'Начало.')]);
+await turn('newer', 1);
+const newerScope = { userId: 'u1', chatId: 'newer' };
+const newerHead = await oldResolver.resolve(newerScope, (await oldAnchors.readRoot(newerScope)).baseNodeId, toHostTranscript(chat('newer')));
+assert(newerHead.health === 'store_error' && String(newerHead.reason).includes('newer FFMVU version'), 'a chat born in the newer build says so instead of crashing');
 console.log(`phase17 message-owned state checks passed: ${passed}`);
 //# sourceMappingURL=phase17.js.map

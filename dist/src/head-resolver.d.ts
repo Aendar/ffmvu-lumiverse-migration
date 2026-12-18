@@ -27,6 +27,9 @@ export interface HeadResolution {
  *
  * A checkpoint (new game, import, restore, migration) is the state of the
  * message it was bound to.
+ *
+ * States written by a newer build are skipped as if they were never recorded:
+ * after a rollback the chat continues from the last state this build can read.
  */
 export declare class HeadResolver {
     private readonly eventStore;
@@ -37,6 +40,8 @@ export declare class HeadResolver {
     constructor(eventStore: EventStore, materializer: Materializer, anchors: AnchorStore, attempts: TranscriptAttemptStore, variants: VariantIndexStore);
     createResolutionSession(scope: StateScope): ResolutionSession;
     resolve(scope: StateScope, baseId: string, messages: HostTranscriptMessage[], providedSession?: ResolutionSession): Promise<HeadResolution>;
+    /** The last checkpoint in the list, passing over those written by a newer build. */
+    private newestReadable;
     private readBase;
     /** Oldest first, so a later checkpoint on the same message wins. */
     private readRetiredCheckpoints;

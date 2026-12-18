@@ -3,6 +3,7 @@ import { AnchorStore, TranscriptAttemptStore, VariantIndexStore } from './persis
 import type { EventStore } from './persistence/event-store.js';
 import type { Materializer } from './persistence/materializer.js';
 import { ResolutionSession } from './persistence/resolution-session.js';
+import { isUnknownReducerVersion } from './shared/reducer-registry.js';
 import type { AnchorRecord, BaseSnapshot, RootAnchorRecord, StateCommit, StateScope, VariantId } from './persistence/types.js';
 
 export type HeadHealth = 'ok' | 'unreconciled' | 'diverged_history' | 'stopped_uncommitted' | 'failed_patch' | 'store_error';
@@ -31,6 +32,9 @@ interface Checkpoint { root: RootAnchorRecord; base: BaseSnapshot }
  *
  * A checkpoint (new game, import, restore, migration) is the state of the
  * message it was bound to.
+ *
+ * States written by a newer build are skipped as if they were never recorded:
+ * after a rollback the chat continues from the last state this build can read.
  */
 export class HeadResolver {
   constructor(private readonly eventStore: EventStore, private readonly materializer: Materializer, private readonly anchors: AnchorStore, private readonly attempts: TranscriptAttemptStore, private readonly variants: VariantIndexStore) {}
@@ -58,19 +62,24 @@ export class HeadResolver {
       }
       const current: Checkpoint = { root, base };
       const retired = await this.readRetiredCheckpoints(scope, session, root);
-      const byMessage = new Map<string, Checkpoint>();
+      const byMessage = new Map<string, Checkpoint[]>();
       for (const item of [...retired, current]) {
-        if (item.base.transcriptBoundary) byMessage.set(item.base.transcriptBoundary.throughMessageId, item);
+        const messageId = item.base.transcriptBoundary?.throughMessageId;
+        if (messageId) byMessage.set(messageId, [...(byMessage.get(messageId) ?? []), item]);
       }
 
       const untracked: string[] = [];
       const withGap = (head: HeadResolution): HeadResolution => untracked.length ? { ...head, untrackedMessageIds: [...untracked] } : head;
       for (let index = messages.length - 1; index >= 0; index--) {
         const message = messages[index];
-        const checkpoint = byMessage.get(message.id);
+        const checkpoint = await this.newestReadable(byMessage.get(message.id) ?? [], session);
         const own = message.role === 'assistant' ? await this.readOwnAnchor(scope, message, session) : null;
         if (own && (!checkpoint || await this.isNewerThanCheckpoint(own, checkpoint, session))) {
-          return withGap(await this.resolveOwnState(own, session));
+          try {
+            return withGap(await this.resolveOwnState(own, session));
+          } catch (error) {
+            if (!isUnknownReducerVersion(error)) throw error;
+          }
         }
         if (checkpoint) return withGap(await this.resolveCheckpoint(checkpoint, session));
         if (message.role === 'assistant') untracked.push(message.id);
@@ -78,11 +87,30 @@ export class HeadResolver {
 
       // Nothing left in the chat owns a state: this is the start of the story.
       const opening = base.transcriptBoundary ? retired.find(item => !item.base.transcriptBoundary) : undefined;
-      return await this.resolveCheckpoint(opening ?? current, session);
+      return await this.resolveCheckpoint(await this.newestReadable([...retired, current, opening ?? current], session) ?? current, session);
     } catch (error) {
-      const fallback = await session.materialize(baseId);
-      return { health: 'store_error', nodeId: fallback.nodeId, stateHash: fallback.stateHash, reason: String(error) };
+      try {
+        const fallback = await session.materialize(baseId);
+        return { health: 'store_error', nodeId: fallback.nodeId, stateHash: fallback.stateHash, reason: String(error) };
+      } catch (fallbackError) {
+        if (!isUnknownReducerVersion(fallbackError)) throw fallbackError;
+        return { health: 'store_error', nodeId: baseId, stateHash: '', reason: 'the whole chat was recorded by a newer FFMVU version: ' + String(fallbackError) };
+      }
     }
+  }
+
+  /** The last checkpoint in the list, passing over those written by a newer build. */
+  private async newestReadable(checkpoints: Checkpoint[], session: ResolutionSession): Promise<Checkpoint | undefined> {
+    for (const item of [...checkpoints].reverse()) {
+      try {
+        await session.materialize(item.root.tipNodeId);
+      } catch (error) {
+        if (isUnknownReducerVersion(error)) continue;
+        // Real damage is reported when the checkpoint is actually used.
+      }
+      return item;
+    }
+    return undefined;
   }
 
   private async readBase(session: ResolutionSession, baseId: string): Promise<BaseSnapshot> {

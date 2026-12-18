@@ -9,6 +9,13 @@ export interface ReducerImplementation {
   validate(state: unknown): string[];
 }
 
+const UNKNOWN_REDUCER = 'Unknown reducer version: ';
+
+/** The state was written by a newer build than this one (the extension was rolled back). */
+export function isUnknownReducerVersion(error: unknown): boolean {
+  return String(error).includes(UNKNOWN_REDUCER);
+}
+
 export class ReducerRegistry {
   private readonly implementations = new Map<string, ReducerImplementation>();
 
@@ -19,7 +26,7 @@ export class ReducerRegistry {
 
   get(version: string): ReducerImplementation {
     const implementation = this.implementations.get(version);
-    if (!implementation) throw new Error('Unknown reducer version: ' + version);
+    if (!implementation) throw new Error(UNKNOWN_REDUCER + version);
     return implementation;
   }
 }

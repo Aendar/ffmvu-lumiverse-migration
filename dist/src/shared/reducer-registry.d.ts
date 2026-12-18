@@ -4,6 +4,8 @@ export interface ReducerImplementation {
     normalize(input: unknown): FFMVUState;
     validate(state: unknown): string[];
 }
+/** The state was written by a newer build than this one (the extension was rolled back). */
+export declare function isUnknownReducerVersion(error: unknown): boolean;
 export declare class ReducerRegistry {
     private readonly implementations;
     register(implementation: ReducerImplementation): void;
