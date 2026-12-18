@@ -1,13 +1,37 @@
-import { activePrefixHash, type HostTranscriptMessage } from './transcript-fingerprint.js';
+import type { HostTranscriptMessage } from './transcript-fingerprint.js';
 import { AnchorStore, TranscriptAttemptStore, VariantIndexStore } from './persistence/anchor-store.js';
 import type { EventStore } from './persistence/event-store.js';
 import type { Materializer } from './persistence/materializer.js';
 import { ResolutionSession } from './persistence/resolution-session.js';
-import { ACTIVE_PREFIX_FINGERPRINT_VERSION, LEGACY_ACTIVE_PREFIX_FINGERPRINT_VERSION, type BaseSnapshot, type StateCommit, type StateScope, type VariantId } from './persistence/types.js';
+import type { AnchorRecord, BaseSnapshot, RootAnchorRecord, StateCommit, StateScope, VariantId } from './persistence/types.js';
 
-export type HeadHealth = 'ok' | 'unreconciled' | 'diverged_history' | 'base_boundary_dirty' | 'stopped_uncommitted' | 'failed_patch' | 'store_error';
-export interface HeadResolution { health: HeadHealth; nodeId: string; stateHash: string; variantId?: VariantId; reason?: string }
+export type HeadHealth = 'ok' | 'unreconciled' | 'diverged_history' | 'stopped_uncommitted' | 'failed_patch' | 'store_error';
+export interface HeadResolution {
+  health: HeadHealth;
+  nodeId: string;
+  stateHash: string;
+  variantId?: VariantId;
+  reason?: string;
+  /** Base of the checkpoint the state comes from when no reply owns it. */
+  checkpointBaseId?: string;
+  /** Replies newer than the resolved state that never recorded a state. */
+  untrackedMessageIds?: string[];
+}
 
+interface Checkpoint { root: RootAnchorRecord; base: BaseSnapshot }
+
+/**
+ * State belongs to a message.
+ *
+ * Every assistant variant keeps the state it ended with (`AnchorRecord.tipNodeId`)
+ * and the chat head is simply the state of the newest message that has one.
+ * Editing a message never touches its state; deleting a message takes only its
+ * own state away. The resulting gap in the journal is normal history, not an
+ * error: later messages still own the states they were written with.
+ *
+ * A checkpoint (new game, import, restore, migration) is the state of the
+ * message it was bound to.
+ */
 export class HeadResolver {
   constructor(private readonly eventStore: EventStore, private readonly materializer: Materializer, private readonly anchors: AnchorStore, private readonly attempts: TranscriptAttemptStore, private readonly variants: VariantIndexStore) {}
 
@@ -26,106 +50,165 @@ export class HeadResolver {
       throw new Error('RESOLUTION_SESSION_SCOPE_MISMATCH');
     }
     try {
-      const baseNode = await session.readNode(baseId); if (baseNode.type !== 'base') throw new Error('LINEAGE_BASE_NOT_BASESNAPSHOT');
-      const base = baseNode.value;
-      let startIndex = 0;
-      if (base.transcriptBoundary) {
-        const fingerprintVersion = base.transcriptBoundary.fingerprintVersion;
-        if (
-          fingerprintVersion !== ACTIVE_PREFIX_FINGERPRINT_VERSION &&
-          fingerprintVersion !== LEGACY_ACTIVE_PREFIX_FINGERPRINT_VERSION
-        ) return this.bad('base_boundary_dirty', base, 'unsupported boundary fingerprint version', session);
-        let actual: string;
-        try { actual = await activePrefixHash(messages, base.transcriptBoundary.throughMessageId, fingerprintVersion); } catch (error) { return this.bad('base_boundary_dirty', base, String(error), session); }
-        if (actual !== base.transcriptBoundary.activePrefixHash) return this.bad('base_boundary_dirty', base, 'active prefix hash mismatch', session);
-        const boundaryIndex = messages.findIndex(item => item.id === base.transcriptBoundary!.throughMessageId); if (boundaryIndex < 0) return this.bad('base_boundary_dirty', base, 'boundary message missing', session); startIndex = boundaryIndex + 1;
+      const base = await this.readBase(session, baseId);
+      const root = await this.anchors.readRoot(scope);
+      if (!root || root.baseNodeId !== base.id) {
+        const state = await session.materialize(base.id);
+        return { health: 'unreconciled', nodeId: state.nodeId, stateHash: state.stateHash, reason: 'root anchor missing or mismatched' };
+      }
+      const current: Checkpoint = { root, base };
+      const retired = await this.readRetiredCheckpoints(scope, session, root);
+      const byMessage = new Map<string, Checkpoint>();
+      for (const item of [...retired, current]) {
+        if (item.base.transcriptBoundary) byMessage.set(item.base.transcriptBoundary.throughMessageId, item);
       }
 
-      const root = await this.anchors.readRoot(scope); if (!root || root.baseNodeId !== base.id) return this.bad('unreconciled', base, 'root anchor missing or mismatched', session);
-      let current = await session.materialize(base.id);
-      if (root.tipNodeId !== base.id) {
-        const path = await session.traceDescendantPath(base.id, root.tipNodeId); if (!path || !path.every(c => isAllowedLineageCommit(c, 'root'))) return this.bad('diverged_history', base, 'invalid root non-message lineage', session);
-        current = await session.materialize(root.tipNodeId);
+      const untracked: string[] = [];
+      const withGap = (head: HeadResolution): HeadResolution => untracked.length ? { ...head, untrackedMessageIds: [...untracked] } : head;
+      for (let index = messages.length - 1; index >= 0; index--) {
+        const message = messages[index];
+        const checkpoint = byMessage.get(message.id);
+        const own = message.role === 'assistant' ? await this.readOwnAnchor(scope, message, session) : null;
+        if (own && (!checkpoint || await this.isNewerThanCheckpoint(own, checkpoint, session))) {
+          return withGap(await this.resolveOwnState(own, session));
+        }
+        if (checkpoint) return withGap(await this.resolveCheckpoint(checkpoint, session));
+        if (message.role === 'assistant') untracked.push(message.id);
       }
-      const committedAttemptTip = await session.resolveCommittedAttemptTip();
-      let terminalVariant: VariantId | undefined;
 
-      for (const message of messages.slice(startIndex)) {
-        if (message.role !== 'assistant') continue;
-        const index = await this.variants.read(scope, message.id); if (!index) return { health: 'unreconciled', nodeId: current.nodeId, stateHash: current.stateHash, reason: `variant index missing for ${message.id}` };
-        const swipe = Number.isInteger(message.swipeId) ? message.swipeId! : 0; const variantId = index.bySwipeIndex[swipe];
-        if (!variantId) return { health: 'unreconciled', nodeId: current.nodeId, stateHash: current.stateHash, reason: `active swipe has no VariantId for ${message.id}` };
-        const anchor = await this.anchors.read(scope, variantId); if (!anchor) return { health: 'unreconciled', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: `AnchorRecord missing for ${variantId}` };
-        if (anchor.messageId !== message.id) return { health: 'unreconciled', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: 'anchor message mismatch' };
-        if (anchor.initialBaseNodeId !== current.nodeId || anchor.initialBaseStateHash !== current.stateHash) return { health: 'diverged_history', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: `assistant ${message.id} was generated from another lineage` };
-        const listed = await session.listAttemptsForVariant(variantId); const byId = new Map(listed.map(item => [item.id, item]));
-        const ordered = anchor.attemptIds.map(id => byId.get(id)).filter(Boolean);
-        if (!ordered.length || ordered.length !== anchor.attemptIds.length) return { health: 'unreconciled', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: 'attempt evidence missing' };
-
-        for (let n = 0; n < ordered.length; n++) {
-          const attempt = ordered[n]!;
-          if (attempt.ordinal !== n + 1) return { health: 'unreconciled', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: 'attempt ordinal mismatch' };
-          if (current.nodeId !== attempt.baseNodeId) {
-            const path = await session.traceDescendantPath(current.nodeId, attempt.baseNodeId);
-            if (!path || !path.every(c => isAllowedLineageCommit(c, variantId))) return { health: 'diverged_history', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: 'illegal inter-attempt descendant path' };
-            current = await session.materialize(attempt.baseNodeId);
-          }
-          if (current.stateHash !== attempt.baseStateHash) return { health: 'diverged_history', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: 'attempt base state hash mismatch' };
-          if (attempt.status === 'committed') {
-            if (!attempt.modelCommitId) return { health: 'unreconciled', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: 'committed attempt missing modelCommitId' };
-            const model = await session.readCommit(attempt.modelCommitId);
-            if (model.kind !== 'model' || model.parentNodeId !== attempt.baseNodeId || model.anchor.variantId !== variantId || model.anchor.attemptId !== attempt.id) return { health: 'diverged_history', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: 'model commit provenance mismatch' };
-            current = await session.materialize(model.id);
-          } else if (attempt.status === 'no_patch') {
-            // state remains on frozen attempt base
-          } else if (attempt.status === 'stopped') {
-            const next = ordered[n + 1];
-            if (!next || next.generationType !== 'continue' || next.resolvesAttemptId !== attempt.id) {
-              return { health: 'stopped_uncommitted', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: 'durable stopped attempt is unresolved' };
-            }
-            // Explicit same-variant Continue recovery may resolve a stopped segment without inventing a state mutation.
-          } else if (attempt.status === 'failed_patch') {
-            // Invalid model output is durable forensic evidence, not authoritative state.
-            // The whole model transaction was rejected, so lineage remains on the frozen base and RP may continue.
-          }
-          else return { health: 'unreconciled', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: `attempt status ${attempt.status} requires explicit resolution` };
-        }
-
-        if (anchor.tipNodeId !== current.nodeId) {
-          const path = await session.traceDescendantPath(current.nodeId, anchor.tipNodeId);
-          if (!path || !path.every(c => isAllowedLineageCommit(c, variantId))) return { health: 'diverged_history', nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason: 'invalid post-attempt lineage' };
-          current = await session.materialize(anchor.tipNodeId);
-        }
-
-        const boundAttemptIds = new Set(anchor.attemptIds);
-        if (
-          committedAttemptTip &&
-          committedAttemptTip.variantId === variantId &&
-          !boundAttemptIds.has(committedAttemptTip.attemptId)
-        ) {
-          const path = await session.traceDescendantPath(current.nodeId, committedAttemptTip.nodeId);
-          if (path !== null) {
-            return {
-              health: 'unreconciled',
-              nodeId: current.nodeId,
-              stateHash: current.stateHash,
-              variantId,
-              reason: `durable committed attempt ${committedAttemptTip.attemptId} is not bound to active transcript lineage`,
-            };
-          }
-        }
-        // Once a VariantId has immutable attempt/commit provenance, current assistant prose is mutable transcript
-        // presentation. Text fingerprints remain rebuildable diagnostics and must not gate state reachability.
-        terminalVariant = variantId;
-      }
-      return { health: 'ok', nodeId: current.nodeId, stateHash: current.stateHash, ...(terminalVariant ? { variantId: terminalVariant } : {}) };
+      // Nothing left in the chat owns a state: this is the start of the story.
+      const opening = base.transcriptBoundary ? retired.find(item => !item.base.transcriptBoundary) : undefined;
+      return await this.resolveCheckpoint(opening ?? current, session);
     } catch (error) {
       const fallback = await session.materialize(baseId);
       return { health: 'store_error', nodeId: fallback.nodeId, stateHash: fallback.stateHash, reason: String(error) };
     }
   }
 
-  private async bad(health: HeadHealth, base: BaseSnapshot, reason: string, session: ResolutionSession): Promise<HeadResolution> { const state = await session.materialize(base.id); return { health, nodeId: state.nodeId, stateHash: state.stateHash, reason }; }
+  private async readBase(session: ResolutionSession, baseId: string): Promise<BaseSnapshot> {
+    const node = await session.readNode(baseId);
+    if (node.type !== 'base') throw new Error('LINEAGE_BASE_NOT_BASESNAPSHOT');
+    return node.value;
+  }
+
+  /** Oldest first, so a later checkpoint on the same message wins. */
+  private async readRetiredCheckpoints(scope: StateScope, session: ResolutionSession, current: RootAnchorRecord): Promise<Checkpoint[]> {
+    const result: Checkpoint[] = [];
+    for (const baseId of current.retiredBaseIds ?? []) {
+      const root = await this.anchors.readRetiredRoot(scope, baseId);
+      if (root) result.push({ root, base: await this.readBase(session, baseId) });
+    }
+    return result;
+  }
+
+  private async resolveCheckpoint(checkpoint: Checkpoint, session: ResolutionSession): Promise<HeadResolution> {
+    const { root, base } = checkpoint;
+    if (root.tipNodeId !== base.id) {
+      const path = await session.traceDescendantPath(base.id, root.tipNodeId);
+      if (!path || !path.every(commit => isAllowedLineageCommit(commit, 'root'))) {
+        const state = await session.materialize(base.id);
+        return { health: 'diverged_history', nodeId: state.nodeId, stateHash: state.stateHash, reason: 'invalid root non-message lineage', checkpointBaseId: base.id };
+      }
+    }
+    const state = await session.materialize(root.tipNodeId);
+    return { health: 'ok', nodeId: state.nodeId, stateHash: state.stateHash, checkpointBaseId: base.id };
+  }
+
+  /** The anchor of the active swipe, or null when this reply never recorded a state. */
+  private async readOwnAnchor(
+    scope: StateScope,
+    message: HostTranscriptMessage,
+    session: ResolutionSession,
+  ): Promise<{ message: HostTranscriptMessage; variantId: VariantId; anchor: AnchorRecord | null } | null> {
+    const index = await this.variants.read(scope, message.id);
+    const variantId = index?.bySwipeIndex[Number.isInteger(message.swipeId) ? message.swipeId! : 0];
+    if (!variantId) return null;
+    const anchor = await this.anchors.read(scope, variantId);
+    if (anchor) return { message, variantId, anchor };
+    // A durable commit whose anchor was never written (the host died in between)
+    // is a lost state, not an absent one: surface it instead of skipping it.
+    const orphan = await session.resolveCommittedAttemptTip();
+    return orphan?.variantId === variantId ? { message, variantId, anchor: null } : null;
+  }
+
+  /**
+   * On the message a checkpoint was bound to, the checkpoint replaces the state
+   * that variant had before. A reply written afterwards (a new swipe, or a
+   * Continue on top of the checkpoint) and the message's other swipes keep
+   * their own states.
+   */
+  private async isNewerThanCheckpoint(
+    own: { variantId: VariantId; anchor: AnchorRecord | null },
+    checkpoint: Checkpoint,
+    session: ResolutionSession,
+  ): Promise<boolean> {
+    if (!own.anchor) return false;
+    const owner = checkpoint.base.transcriptBoundary?.throughVariantId;
+    if (owner ? own.variantId !== owner : own.anchor.createdAt > checkpoint.base.createdAt) return true;
+    return (await session.traceDescendantPath(checkpoint.base.id, own.anchor.tipNodeId)) !== null;
+  }
+
+  /** Verify the message's own evidence; earlier messages are irrelevant to it. */
+  private async resolveOwnState(
+    own: { message: HostTranscriptMessage; variantId: VariantId; anchor: AnchorRecord | null },
+    session: ResolutionSession,
+  ): Promise<HeadResolution> {
+    const { message, variantId, anchor } = own;
+    const orphan = await session.resolveCommittedAttemptTip();
+    if (!anchor) {
+      const commit = await session.readCommit(orphan!.nodeId);
+      const before = await session.materialize(commit.parentNodeId);
+      return { health: 'unreconciled', nodeId: before.nodeId, stateHash: before.stateHash, variantId, reason: `durable committed attempt ${orphan!.attemptId} has no anchor` };
+    }
+
+    let current = await session.materialize(anchor.initialBaseNodeId);
+    const fail = (health: HeadHealth, reason: string): HeadResolution => ({ health, nodeId: current.nodeId, stateHash: current.stateHash, variantId, reason });
+    if (anchor.messageId !== message.id) return fail('unreconciled', 'anchor message mismatch');
+    const byId = new Map((await session.listAttemptsForVariant(variantId)).map(item => [item.id, item]));
+    const ordered = anchor.attemptIds.map(id => byId.get(id)).filter(item => item !== undefined);
+    if (!ordered.length || ordered.length !== anchor.attemptIds.length) return fail('unreconciled', 'attempt evidence missing');
+
+    for (let n = 0; n < ordered.length; n++) {
+      const attempt = ordered[n];
+      if (attempt.ordinal !== n + 1) return fail('unreconciled', 'attempt ordinal mismatch');
+      // Each attempt froze its own base. It normally continues the previous one,
+      // but a checkpoint taken between a reply and its Continue moves it.
+      if (current.nodeId !== attempt.baseNodeId) current = await session.materialize(attempt.baseNodeId);
+      if (current.stateHash !== attempt.baseStateHash) return fail('diverged_history', 'attempt base state hash mismatch');
+      if (attempt.status === 'committed') {
+        if (!attempt.modelCommitId) return fail('unreconciled', 'committed attempt missing modelCommitId');
+        const model = await session.readCommit(attempt.modelCommitId);
+        if (model.kind !== 'model' || model.parentNodeId !== attempt.baseNodeId || model.anchor.variantId !== variantId || model.anchor.attemptId !== attempt.id) {
+          return fail('diverged_history', 'model commit provenance mismatch');
+        }
+        current = await session.materialize(model.id);
+      } else if (attempt.status === 'no_patch' || attempt.status === 'failed_patch') {
+        // The state stays on the frozen base. A rejected patch is forensic
+        // evidence only, so RP may continue from the last good state.
+      } else if (attempt.status === 'stopped') {
+        const next = ordered[n + 1];
+        if (!next || next.generationType !== 'continue' || next.resolvesAttemptId !== attempt.id) {
+          return fail('stopped_uncommitted', 'durable stopped attempt is unresolved');
+        }
+        // An explicit same-variant Continue may resolve a stopped segment without inventing a state mutation.
+      } else {
+        return fail('unreconciled', `attempt status ${attempt.status} requires explicit resolution`);
+      }
+    }
+
+    if (anchor.tipNodeId !== current.nodeId) {
+      const path = await session.traceDescendantPath(current.nodeId, anchor.tipNodeId);
+      if (!path || !path.every(commit => isAllowedLineageCommit(commit, variantId))) return fail('diverged_history', 'invalid post-attempt lineage');
+      current = await session.materialize(anchor.tipNodeId);
+    }
+
+    if (
+      orphan && orphan.variantId === variantId && !anchor.attemptIds.includes(orphan.attemptId) &&
+      (await session.traceDescendantPath(current.nodeId, orphan.nodeId)) !== null
+    ) return fail('unreconciled', `durable committed attempt ${orphan.attemptId} is not bound to active transcript lineage`);
+
+    return { health: 'ok', nodeId: current.nodeId, stateHash: current.stateHash, variantId };
+  }
 }
 
 function isAllowedLineageCommit(commit: StateCommit, lineage: 'root' | VariantId): boolean {

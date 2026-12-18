@@ -63,7 +63,7 @@ async function main() {
     messages = [{ ...messages[0], swipeId: 1 }];
     resolved = await resolver.resolve(scope, genesis.nodeId, messages);
     assert(resolved.health === 'ok' && resolved.nodeId === pB, 'navigation alone resolves B lineage without state write');
-    // Downstream assistant generated from A becomes divergent when m1 is switched to B and host leaves m2 in place.
+    // m2 was generated from A. Switching m1 to B leaves m2 in place, and m2 still owns its own state.
     messages = [{ id: 'm1', role: 'assistant', content: 'A', swipes: ['A', 'B'], swipeId: 0 }];
     const idx2 = await variants.create(scope, 'm2', [{ text: 'C' }]);
     const c = idx2.bySwipeIndex[0];
@@ -75,7 +75,7 @@ async function main() {
     await new AnchorStore(storage).put({ variantId: c, scope, messageId: 'm2', observedSwipeIndex: 0, initialBaseNodeId: pA, initialBaseStateHash: stateA.stateHash, attemptIds: [attemptC], lastAttemptId: attemptC, storedMessageTextHash: idx2.swipeFingerprints[c].storedMessageTextHash, tipNodeId: commitC.nodeId, status: 'committed', createdAt: isoNow(), updatedAt: isoNow() });
     messages = [{ id: 'm1', role: 'assistant', content: 'B', swipes: ['A', 'B'], swipeId: 1 }, { id: 'm2', role: 'assistant', content: 'C', swipes: ['C'], swipeId: 0 }];
     resolved = await resolver.resolve(scope, genesis.nodeId, messages);
-    assert(resolved.health === 'diverged_history' && resolved.nodeId === pB, 'downstream assistant from inactive parent fails closed');
+    assert(resolved.health === 'ok' && resolved.nodeId === commitC.nodeId, 'a later reply keeps the state it was written with when an earlier message switches swipes');
     // Wholesale reindex keeps identity when matching is unique.
     const reindexStorage = new MemoryJsonStorage();
     const reindex = new VariantIndexStore(reindexStorage);
@@ -83,6 +83,23 @@ async function main() {
     const oldThree = old.bySwipeIndex[2];
     const afterDelete = await reindex.reconcileWholesale(scope, 'x', [{ text: 'one' }, { text: 'three' }]);
     assert(afterDelete.status === 'ok' && afterDelete.index?.bySwipeIndex[1] === oldThree, 'wholesale reconcile preserves surviving VariantId after reindex');
+    // An edit nobody told us about keeps the swipe's identity; a removed swipe never hands its identity over.
+    const quiet = new VariantIndexStore(new MemoryJsonStorage());
+    const quietOld = await quiet.create(scope, 'q', [{ text: 'one' }, { text: 'two' }]);
+    const quietEdit = await quiet.reconcileWholesale(scope, 'q', [{ text: 'one, edited' }, { text: 'two' }, { text: 'three' }]);
+    assert(quietEdit.status === 'ok' && quietEdit.index?.bySwipeIndex[0] === quietOld.bySwipeIndex[0] && quietEdit.index?.bySwipeIndex[1] === quietOld.bySwipeIndex[1], 'an unobserved edit keeps the VariantId of its position');
+    const regenerated = await quiet.reconcileWholesale(scope, 'q', [{ text: 'one, edited' }, { text: 'brand new' }, { text: 'three' }], { regenerated: 1 });
+    assert(regenerated.status === 'ok' && regenerated.index?.bySwipeIndex[1] !== quietOld.bySwipeIndex[1], 'a regenerated slot does not inherit the old reply identity');
+    const shrunk = await quiet.reconcileWholesale(scope, 'q', [{ text: 'one, edited' }, { text: 'unknown' }]);
+    assert(shrunk.status === 'ok' && shrunk.index?.bySwipeIndex[1] !== regenerated.index?.bySwipeIndex[1], 'after a swipe disappears an unmatched text is not guessed by position');
+    const trimmed = new VariantIndexStore(new MemoryJsonStorage());
+    const trimmedOld = await trimmed.create(scope, 'd', [{ text: 'one' }, { text: 'two' }, { text: 'three' }]);
+    const typedTrim = await trimmed.reconcileTyped(scope, 'd', 'deleted', 0, [{ text: 'two, edited' }, { text: 'three' }]);
+    assert(typedTrim.status === 'ok' && typedTrim.index?.bySwipeIndex[0] === trimmedOld.bySwipeIndex[1] && typedTrim.index?.bySwipeIndex[1] === trimmedOld.bySwipeIndex[2], 'a typed delete keeps the survivors identities even after an unobserved edit');
+    const twins = new VariantIndexStore(new MemoryJsonStorage());
+    const twinsOld = await twins.create(scope, 't', [{ text: '' }, { text: '' }]);
+    const twinsNext = await twins.reconcileWholesale(scope, 't', [{ text: '' }, { text: '' }, { text: 'reply' }]);
+    assert(twinsNext.status === 'ok' && twinsNext.index?.bySwipeIndex[0] === twinsOld.bySwipeIndex[0] && twinsNext.index?.bySwipeIndex[1] === twinsOld.bySwipeIndex[1], 'identical swipes are told apart by position while none disappeared');
     // Duplicate old fingerprints with displaced indices are ambiguous.
     const dupStorage = new MemoryJsonStorage();
     const dup = new VariantIndexStore(dupStorage);

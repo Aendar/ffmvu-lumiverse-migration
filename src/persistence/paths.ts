@@ -10,6 +10,7 @@ export const commitPath = (scope: StateScope, id: string) => `${scopeRoot(scope)
 export const revisionPath = (scope: StateScope, id: string) => `${scopeRoot(scope)}/store-revisions/${safeSegment(id, 'revision id')}.json`;
 export const anchorPath = (scope: StateScope, variantId: string) => `${scopeRoot(scope)}/anchors/${safeSegment(variantId, 'variant id')}.json`;
 export const rootAnchorPath = (scope: StateScope) => `${scopeRoot(scope)}/anchors/root.json`;
+export const retiredRootPath = (scope: StateScope, baseId: string) => `${scopeRoot(scope)}/retired-roots/${safeSegment(baseId, 'base id')}.json`;
 export const attemptPath = (scope: StateScope, attemptId: string) => `${scopeRoot(scope)}/attempts/${safeSegment(attemptId, 'attempt id')}.json`;
 export const attemptPrefix = (scope: StateScope) => `${scopeRoot(scope)}/attempts/`;
 export const variantIndexPath = (scope: StateScope, messageId: string) => `${scopeRoot(scope)}/indexes/variants/${safeSegment(messageId, 'message id')}.json`;

@@ -47,12 +47,23 @@ assert((await turn('c', 'u3', 'a3', reply('/World/Weather', 'Туман')))?.pha
 // A healthy chat does not need (and refuses) a rebase.
 assert((await rebase('c'))?.reason === 'REBASE_NOT_NEEDED', 'rebase is refused on a healthy chat');
 
-// The player deletes the middle exchange.
+// Deleting the middle exchange is not a breakage (phase17 covers the details).
 host.chats.set('c', host.chats.get('c')!.filter(item => item.id !== 'u2' && item.id !== 'a2'));
 await host.emit('MESSAGE_DELETED', { chatId: 'c', messageId: 'a2' });
 assert(host.statuses.some(status => status.phase === 'transcript_changed' && status.chatId === 'c'), 'deleting a message tells the UI to refresh');
 let state = await stateReply('c');
-assert(state?.ok === false && state?.headHealth === 'diverged_history', 'deleting a middle message breaks head resolution: ' + JSON.stringify(state?.headHealth));
+assert(state?.ok === true && state.state.World.Weather[0] === 'Туман', 'the chat stays healthy after the deletion');
+
+// A reply stopped halfway is: its own state is unfinished.
+const chat = host.chats.get('c')!;
+chat.push(message('u3b', 'user', 'действие'), message('a3b', 'assistant', ''));
+await host.emit('GENERATION_STARTED', { generationId: 'stop', chatId: 'c', model: 'm', targetMessageId: 'a3b', targetSwipeId: 0, generationType: 'normal' });
+await host.contextHandler!({ chatId: 'c', generationType: 'normal', dryRun: false, userId: host.userId });
+await host.interceptor!([{ role: 'system', content: '<MODEL_STATE></MODEL_STATE>' }], { chatId: 'c', generationId: 'stop', isDryRun: false, generationType: 'normal' });
+const partial = chat.find(item => item.id === 'a3b')!; partial.content = 'Обрыв'; partial.swipes = ['Обрыв'];
+await host.emit('GENERATION_STOPPED', { generationId: 'stop', chatId: 'c', content: 'Обрыв' });
+state = await stateReply('c');
+assert(state?.ok === false && state?.headHealth === 'stopped_uncommitted', 'a stopped reply has no finished state: ' + JSON.stringify(state?.headHealth));
 const blocked = await turn('c', 'u4', 'a4', reply('/World/Weather', 'Снег'));
 assert(blocked?.phase === 'blocked', 'and blocks the next generation');
 host.chats.set('c', host.chats.get('c')!.filter(item => item.id !== 'u4' && item.id !== 'a4'));
@@ -60,10 +71,10 @@ host.chats.set('c', host.chats.get('c')!.filter(item => item.id !== 'u4' && item
 // Recovery: re-anchor the latest known state at the current transcript.
 const result = await rebase('c');
 assert(result?.ok === true, 'rebase succeeds: ' + JSON.stringify(result));
-assert(result?.sourceMessageId === 'a3', 'the state comes from the latest reply with a known state');
+assert(result?.sourceMessageId === 'a3b', 'the state comes from the latest reply with a known base');
 state = await stateReply('c');
 assert(state?.ok === true && state?.initialized === true, 'head resolves again');
-assert(state.state.World.Weather[0] === 'Туман' && state.state.World.Location[0] === 'Баня', 'the latest state (including the deleted turn) is kept');
+assert(state.state.World.Weather[0] === 'Туман' && state.state.World.Location[0] === 'Баня', 'the last good state is kept');
 
 const after = await turn('c', 'u5', 'a5', reply('/World/Weather', 'Ясно'));
 assert(after?.phase === 'commit_complete', 'play continues after the rebase: ' + JSON.stringify(after));

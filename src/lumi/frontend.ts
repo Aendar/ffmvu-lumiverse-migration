@@ -25,6 +25,8 @@ interface GuiSnapshot {
   headStateHash?: string;
   variantId?: string | null;
   generationPending?: boolean;
+  /** Replies after the shown state that never recorded one. */
+  untrackedReplies?: number;
   state?: FFMVUState;
   reason?: string;
   headHealth?: string;
@@ -169,8 +171,8 @@ export function statusMessage(status: Record<string, unknown>): { text: string; 
     const reason = String(status.reason ?? '');
     if (/permission/i.test(reason)) return { text: 'FFMVU остановил генерацию: не выдано разрешение chat_mutation в настройках расширения.', kind: 'error' };
     if (reason === 'pending_generation_exists') return { text: 'FFMVU остановил генерацию: предыдущая ещё не завершилась.', kind: 'error' };
-    if (/^(diverged_history|unreconciled|base_boundary_dirty|stopped_uncommitted|store_error)/.test(reason)) {
-      return { text: 'FFMVU остановил генерацию: история чата не сходится с сохранённым состоянием. Открой меню FFMVU — там есть кнопка восстановления.', kind: 'error' };
+    if (/^(diverged_history|unreconciled|stopped_uncommitted|store_error)/.test(reason)) {
+      return { text: 'FFMVU остановил генерацию: у последнего ответа нет целого состояния. Открой меню FFMVU — там есть кнопка восстановления.', kind: 'error' };
     }
     if (reason === 'context_handler_aborted_by_host') return { text: 'Lumiverse прервал подготовку состояния (таймаут). Попробуй отправить ещё раз.', kind: 'error' };
     return reason ? { text: 'FFMVU остановил генерацию: ' + reason, kind: 'error' } : null;
@@ -1559,9 +1561,8 @@ export function setup(ctx: SpindleFrontendContextLite) {
   }
 
   const HEAD_HEALTH_TEXT: Record<string, string> = {
-    diverged_history: 'Похоже, из середины чата удалили или заменили сообщение, и сохранённая цепочка состояний больше не совпадает с перепиской.',
-    unreconciled: 'Для одного из ответов нет записи о состоянии: он был написан при выключенном мосте, запись конфликтовала, или сообщение изменили вне FFMVU.',
-    base_boundary_dirty: 'Сообщения, на которые опирается начальное состояние (импорт или снапшот), изменены или удалены.',
+    diverged_history: 'Запись о состоянии последнего ответа повреждена: она не сходится сама с собой.',
+    unreconciled: 'Последний ответ не смог записать своё состояние: запись прервалась или модель выдала противоречивый патч.',
     stopped_uncommitted: 'Последний ответ остановили до того, как состояние успело записаться. Перегенерируй или удали его — либо восстанови состояние ниже.',
     failed_patch: 'Последний ход не смог обновить состояние.',
     store_error: 'Не удалось прочитать сохранённое состояние.',
@@ -1571,7 +1572,7 @@ export function setup(ctx: SpindleFrontendContextLite) {
 
   function renderRecovery(current: NonNullable<typeof snapshot>): HTMLElement {
     const box = make('div', 'ffsm-content');
-    const panel = card('Состояние не сходится с историей чата');
+    const panel = card('У последнего ответа нет целого состояния');
     const health = String(current.headHealth ?? '');
     panel.appendChild(make('p', 'ffsm-recovery-text', HEAD_HEALTH_TEXT[health] ?? 'FFMVU не может определить актуальное состояние для текущей переписки.'));
     panel.appendChild(make('p', 'ffsm-recovery-text ffsm-recovery-muted',
@@ -1802,6 +1803,12 @@ export function setup(ctx: SpindleFrontendContextLite) {
       pending.style.cursor = 'default';
       pending.disabled = true;
       bar.appendChild(pending);
+    }
+    const untracked = snapshot?.generationPending ? 0 : snapshot?.untrackedReplies ?? 0;
+    if (untracked) {
+      const gap = chip('Без стейта: ' + untracked, 'Последние ответы (' + untracked + ') написаны без FFMVU и своего состояния не имеют. Показано состояние последнего ответа, у которого оно есть; следующий ход продолжит с него.', 'warn');
+      gap.style.cursor = 'default';
+      bar.appendChild(gap);
     }
     const bridge = chip(
       enabled ? 'FFMVU вкл' : 'FFMVU выкл',

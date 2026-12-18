@@ -15,7 +15,11 @@ export type StateCommitKind = 'model' | 'gui' | 'system' | 'edit-rebuild' | 'mig
 export type AttemptStatus = 'committed' | 'no_patch' | 'failed_patch' | 'ignored' | 'stopped' | 'unreconciled';
 export type AnchorStatus = AttemptStatus;
 export interface TranscriptBaseBoundary {
+    /** The message this checkpoint is the state of. Identity only: its text may change. */
     throughMessageId: string;
+    /** The swipe that was active then, when that message already had tracked swipes. */
+    throughVariantId?: VariantId;
+    /** Text evidence at creation time. Used to detect races while binding, never to gate the state later. */
     activePrefixHash: string;
     fingerprintVersion: string;
 }
@@ -177,6 +181,8 @@ export interface RootAnchorRecord {
     scope: StateScope;
     baseNodeId: string;
     tipNodeId: string;
+    /** Bases of the checkpoints this one replaced, oldest first (see AnchorStore.retireRoot). */
+    retiredBaseIds?: string[];
     updatedAt: string;
 }
 export interface MessageVariantIndex {

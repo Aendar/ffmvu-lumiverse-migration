@@ -18,7 +18,7 @@
 
 ## Сборка и код
 
-- `npm test` = `tsc` + `scripts/build-frontend-bundle.mjs` + тесты фаз 2–16.
+- `npm test` = `tsc` + `scripts/build-frontend-bundle.mjs` + тесты фаз 2–17.
 - Фронтенд собирается своим бандлером в один файл `dist/frontend.js`, статические импорты между локальными модулями он не пропускает. Новый модуль фронтенда — добавить в `parts` и `localDependencies` бандлера. Имена верхнего уровня во всех модулях общие, поэтому префикс модуля обязателен (в `statusmenu-overview.ts` — `ov…`).
 - StatusMenu живёт в Shadow DOM и масштабирован `.85`. Оверлеи — только через `overlay-layer.ts` (top layer). `position:fixed` внутри панели уезжает.
 - Шаблон оригинала `src/lumi/statusmenu-legacy-template.ts` не трогать. Новые вкладки — отдельным модулем, который заменяет содержимое вкладки, как сделан `statusmenu-overview.ts`.

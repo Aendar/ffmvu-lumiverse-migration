@@ -3,6 +3,9 @@
 
 **Статус:** v2.4 — final self-contained projection/base hardening перед coding phase  
 **Дата верификации Lumiverse:** 2026-09-04  
+
+> **Заменено 18.12.2026 решением владельца:** правила правки и удаления сообщений (§ про replay, 25, 26, `base_boundary_dirty`, `diverged_history` из-за разрыва цепочки) больше не действуют. Сейчас стейт принадлежит сообщению: правка текста его не трогает, удаление убирает только стейт этого сообщения. Как устроено — `docs/design/MESSAGE_STATE.md` и `src/head-resolver.ts`.
+  
 **Цель:** перенести текущий FF + MVU RP-стек из SillyTavern/TavernHelper в Lumiverse без функциональных потерь и одновременно убрать ST-специфичную инфраструктуру, которая больше не нужна.
 
 **v2.4 correction scope:** v2.4 сохраняет архитектурную цель v2/v2.1/v2.2/v2.3 и закрывает последний self-contained-base gap: `fork`/snapshot-import state может быть уже post-consumption, тогда как exact next MODEL_STATE принадлежит pre-consumption projection source в parent/legacy storage. BaseSnapshot теперь умеет нести редкий immutable `ProjectionSeed`, поэтому child/import base не зависит от parent storage и сохраняет первый post-bootstrap MODEL_STATE byte-for-byte. Одновременно формализованы seed provenance, attempt source-kind, restart materialization, degraded Tier-1 import без exact prompt-view evidence и regression gates. Если более ранняя версия противоречит v2.4, v2.4 является источником истины.

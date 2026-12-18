@@ -1,6 +1,6 @@
 import { canonicalHash } from '../shared/hashing.js';
 import type { JsonStoragePort } from './storage-port.js';
-import { anchorPath, attemptPath, attemptPrefix, rootAnchorPath, variantIndexPath } from './paths.js';
+import { anchorPath, attemptPath, attemptPrefix, retiredRootPath, rootAnchorPath, variantIndexPath } from './paths.js';
 import { createId, isoNow } from './ids.js';
 import { ImmutableStore } from './immutable-store.js';
 import type { AnchorRecord, MessageVariantIndex, RootAnchorRecord, StateScope, TranscriptAttempt, VariantId } from './types.js';
@@ -11,6 +11,10 @@ export class AnchorStore {
   put(record: AnchorRecord): Promise<void> { return this.storage.setJson(anchorPath(record.scope, record.variantId), record); }
   readRoot(scope: StateScope): Promise<RootAnchorRecord | null> { return this.storage.getJson(rootAnchorPath(scope)); }
   putRoot(record: RootAnchorRecord): Promise<void> { return this.storage.setJson(rootAnchorPath(record.scope), record); }
+
+  /** A replaced checkpoint stays the state of the message it was bound to, so going back finds it. */
+  retireRoot(record: RootAnchorRecord): Promise<void> { return this.storage.setJson(retiredRootPath(record.scope, record.baseNodeId), record); }
+  readRetiredRoot(scope: StateScope, baseNodeId: string): Promise<RootAnchorRecord | null> { return this.storage.getJson(retiredRootPath(scope, baseNodeId)); }
 }
 
 export class TranscriptAttemptStore {
@@ -130,11 +134,10 @@ export class VariantIndexStore {
     if (action === 'deleted') {
       if (currentMatchesPost) return { status: 'ok', index: previous };
       if (ids.length === hashes.length + 1 && swipeIndex >= 0 && swipeIndex < ids.length) {
-        const survivors = ids.filter((_, index) => index !== swipeIndex);
-        if (survivors.every((id, index) => fingerprintMatches(id, hashes[index]))) {
-          await this.applyDeleted(scope, messageId, swipeIndex);
-          return { status: 'ok', index: await this.require(scope, messageId) };
-        }
+        // The event names the exact slot, so survivors shift by position. Their
+        // text may differ from what we knew (an edit made while we were off).
+        await this.applyDeleted(scope, messageId, swipeIndex);
+        return this.reconcileWholesale(scope, messageId, swipes);
       }
       return this.reconcileWholesale(scope, messageId, swipes);
     }
@@ -154,26 +157,46 @@ export class VariantIndexStore {
     return this.reconcileWholesale(scope, messageId, swipes);
   }
 
-  async reconcileWholesale(scope: StateScope, messageId: string, swipes: SwipeObservation[]): Promise<ReconcileResult> {
+  /**
+   * Match stored swipes to known variants without an event saying what changed.
+   *
+   * Text identifies a swipe first. The host only ever appends swipes, so when
+   * none disappeared a swipe whose text matches nothing was edited in place and
+   * keeps the identity (and the state) of its position. `regenerated` names a
+   * position that holds a new reply instead of an edit.
+   */
+  async reconcileWholesale(
+    scope: StateScope,
+    messageId: string,
+    swipes: SwipeObservation[],
+    options: { regenerated?: number } = {},
+  ): Promise<ReconcileResult> {
     const previous = await this.read(scope, messageId);
     if (!previous) return { status: 'ok', index: await this.create(scope, messageId, swipes) };
     const hashes = await Promise.all(swipes.map(item => canonicalHash(item.text)));
     const unused = new Set(Object.values(previous.bySwipeIndex));
+    const positionsStable = swipes.length >= unused.size;
     const bySwipeIndex: Record<number, VariantId> = {};
-    const nextFingerprints: MessageVariantIndex['swipeFingerprints'] = {};
+    const claim = (i: number, id: VariantId) => { bySwipeIndex[i] = id; unused.delete(id); };
+    const matches = (id: VariantId | undefined, hash: string) => Boolean(id) && previous.swipeFingerprints[id!]?.storedMessageTextHash === hash;
 
+    if (positionsStable) {
+      for (let i = 0; i < swipes.length; i++) if (matches(previous.bySwipeIndex[i], hashes[i])) claim(i, previous.bySwipeIndex[i]);
+    }
     for (let i = 0; i < swipes.length; i++) {
-      const hash = hashes[i];
-      const candidates = [...unused].filter(id => previous.swipeFingerprints[id]?.storedMessageTextHash === hash);
+      if (bySwipeIndex[i]) continue;
+      const candidates = [...unused].filter(id => matches(id, hashes[i]));
       if (candidates.length > 1) return { status: 'ambiguous', reason: `multiple old variants match swipe ${i}` };
-      if (candidates.length === 1) {
-        bySwipeIndex[i] = candidates[0];
-        unused.delete(candidates[0]);
-      } else {
-        bySwipeIndex[i] = createId('variant');
+      if (candidates.length === 1) claim(i, candidates[0]);
+    }
+    const nextFingerprints: MessageVariantIndex['swipeFingerprints'] = {};
+    for (let i = 0; i < swipes.length; i++) {
+      if (!bySwipeIndex[i]) {
+        const inPlace = previous.bySwipeIndex[i];
+        if (positionsStable && i !== options.regenerated && inPlace && unused.has(inPlace)) claim(i, inPlace);
+        else bySwipeIndex[i] = createId('variant');
       }
-      const id = bySwipeIndex[i];
-      nextFingerprints[id] = { storedMessageTextHash: hash, ...(swipes[i].swipeDate ? { swipeDate: swipes[i].swipeDate } : {}) };
+      nextFingerprints[bySwipeIndex[i]] = { storedMessageTextHash: hashes[i], ...(swipes[i].swipeDate ? { swipeDate: swipes[i].swipeDate } : {}) };
     }
     const index = { messageId, bySwipeIndex, swipeFingerprints: nextFingerprints, updatedAt: isoNow() };
     await this.write(scope, index); return { status: 'ok', index };

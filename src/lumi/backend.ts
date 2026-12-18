@@ -481,12 +481,62 @@ async function bindGuiCommit(
     await rt.anchors.put(anchor);
     return;
   }
-  const root = await rt.anchors.readRoot(scope);
+  const active = await rt.anchors.readRoot(scope);
+  // Going back in the chat can land on an earlier checkpoint; its edits stay with it.
+  const retired = prior.checkpointBaseId && prior.checkpointBaseId !== active?.baseNodeId
+    ? await rt.anchors.readRetiredRoot(scope, prior.checkpointBaseId)
+    : null;
+  const root = retired ?? active;
   if (!root) throw new Error('GUI_ROOT_ANCHOR_MISSING');
   if (root.tipNodeId !== prior.nodeId) throw new Error('GUI_ROOT_TIP_CHANGED');
   root.tipNodeId = committedNodeId;
   root.updatedAt = isoNow();
-  await rt.anchors.putRoot(root);
+  await (retired ? rt.anchors.retireRoot(root) : rt.anchors.putRoot(root));
+}
+
+/**
+ * A checkpoint is the state of the newest reply it covers, so a player message
+ * after that reply can be edited or deleted without taking the state with it.
+ */
+async function checkpointBoundary(
+  rt: UserRuntime,
+  scope: StateScope,
+  messages: LumiChatMessage[],
+): Promise<import('../persistence/types.js').TranscriptBaseBoundary | undefined> {
+  const through = messages.filter(message => message.role === 'assistant').at(-1) ?? messages.at(-1);
+  if (!through) return undefined;
+  const id = String(through.id);
+  const index = through.role === 'assistant' ? await rt.variants.read(scope, id) : null;
+  const variantId = index?.bySwipeIndex[Number.isInteger(through.swipe_id) ? through.swipe_id : 0];
+  return {
+    throughMessageId: id,
+    ...(variantId ? { throughVariantId: variantId } : {}),
+    activePrefixHash: await activePrefixHash(toHostTranscript(messages), id),
+    fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
+  };
+}
+
+/** Messages that were already in a fresh chat when a snapshot was imported into it. */
+async function preImportMessageIds(
+  rt: UserRuntime,
+  scope: StateScope,
+  messages: LumiChatMessage[],
+  lineage: LumiChatMessage[],
+  boundaryMessageId: string,
+): Promise<string[]> {
+  const ids = (list: LumiChatMessage[]) => list.map(message => String(message.id));
+  const boundaryIndex = messages.findIndex(message => String(message.id) === boundaryMessageId);
+  if (boundaryIndex >= 0) return ids(messages.slice(0, boundaryIndex + 1));
+  // The boundary message itself was deleted. Whatever precedes the first reply
+  // that FFMVU recorded (and the player message it answers) was there before.
+  let end = 0;
+  for (let index = 0; index < lineage.length; index++) {
+    if (lineage[index].role !== 'assistant') continue;
+    const swipes = Object.values((await rt.variants.read(scope, String(lineage[index].id)))?.bySwipeIndex ?? {});
+    if ((await Promise.all(swipes.map(id => rt.anchors.read(scope, id)))).some(Boolean)) break;
+    end = index + 1;
+  }
+  return ids(lineage.slice(0, end));
 }
 
 /**
@@ -522,11 +572,13 @@ async function bindStagedCheckpointRoot(
     : stillCurrent.health === prior.health && stillCurrent.nodeId === prior.nodeId && stillCurrent.stateHash === prior.stateHash;
   if (!unchanged) throw new Error('CHECKPOINT_STALE_SEMANTIC_HEAD');
 
+  await rt.anchors.retireRoot(root);
   await rt.anchors.putRoot({
     anchorId: 'root',
     scope,
     baseNodeId: staged.nodeId,
     tipNodeId: staged.nodeId,
+    retiredBaseIds: [...(root.retiredBaseIds ?? []), root.baseNodeId],
     updatedAt: isoNow(),
   });
 
@@ -540,8 +592,9 @@ async function bindStagedCheckpointRoot(
 }
 
 /**
- * Recovery for a chat whose transcript no longer resolves (a middle message
- * was deleted, a turn's commit conflicted, history was edited by hand, ...).
+ * Recovery for a chat whose last reply has no usable state (its commit was
+ * interrupted, it was stopped halfway, ...). Deleting or editing messages never
+ * needs this: see HeadResolver.
  * Takes the state of the latest assistant reply that has a known state and
  * re-anchors it at the exact current transcript as a checkpoint. Messages are
  * untouched; earlier commits stay in the store.
@@ -553,7 +606,6 @@ async function rebaseToCurrentTranscript(rt: UserRuntime, scope: StateScope): Pr
 }> {
   const before = await resolveGuiHead(rt, scope);
   if (before.head.health === 'ok') throw new Error('REBASE_NOT_NEEDED');
-  const transcript = toHostTranscript(before.messages);
 
   let sourceNodeId: string | null = null;
   let sourceMessageId: string | null = null;
@@ -572,12 +624,7 @@ async function rebaseToCurrentTranscript(rt: UserRuntime, scope: StateScope): Pr
   }
   sourceNodeId ??= before.root.baseNodeId;
 
-  const last = transcript.at(-1);
-  const boundary = last ? {
-    throughMessageId: last.id,
-    activePrefixHash: await activePrefixHash(transcript, last.id),
-    fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
-  } : undefined;
+  const boundary = await checkpointBoundary(rt, scope, before.messages);
   const snapshot = await rt.state.exportPortableSnapshot(scope, sourceNodeId);
   const staged = await rt.state.stagePortableSnapshotCheckpoint(scope, snapshot, boundary, createId('rebase'));
   await bindStagedCheckpointRoot(rt, scope, before.head, staged, boundary);
@@ -599,13 +646,7 @@ async function autoMigrateLegacyHead(
   const artifact = await rt.state.store.readNode(scope, head.nodeId);
   if (artifact.value.reducerVersion === CURRENT_REDUCER_VERSION) return head;
 
-  const transcript = toHostTranscript(messages);
-  const last = transcript.at(-1);
-  const boundary = last ? {
-    throughMessageId: last.id,
-    activePrefixHash: await activePrefixHash(transcript, last.id),
-    fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
-  } : undefined;
+  const boundary = await checkpointBoundary(rt, scope, messages);
 
   const staged = await rt.state.stageLegacyMigrationCheckpoint(scope, {
     parentNodeId: head.nodeId,
@@ -709,13 +750,7 @@ async function ensureBootstrap(scope: StateScope, messages: LumiChatMessage[]): 
   if (adopting) await adopting.catch(() => undefined);
   const root = await rt.anchors.readRoot(scope);
   if (root) return root.baseNodeId;
-  const transcript = toHostTranscript(messages);
-  const last = transcript.at(-1);
-  const boundary = last ? {
-    throughMessageId: last.id,
-    activePrefixHash: await activePrefixHash(transcript, last.id),
-    fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
-  } : undefined;
+  const boundary = await checkpointBoundary(rt, scope, messages);
   const genesis = await rt.state.createGenesis(scope, {
     ...(boundary ? { transcriptBoundary: boundary } : {}),
     provenance: { source: 'lumiverse-live-probe', bridgeVersion: BRIDGE_VERSION, note: 'Fresh Lumi bootstrap; no legacy stat_data imported.' },
@@ -738,17 +773,6 @@ interface ChatForkedPayload {
 function activeText(message: LumiChatMessage): string {
   const swipeId = Number.isInteger(message.swipe_id) ? message.swipe_id : 0;
   return Array.isArray(message.swipes) && message.swipes[swipeId] !== undefined ? String(message.swipes[swipeId]) : String(message.content ?? '');
-}
-
-async function forkBoundary(messages: LumiChatMessage[], throughIndex: number): Promise<import('../persistence/types.js').TranscriptBaseBoundary | undefined> {
-  if (throughIndex < 0) return undefined;
-  const transcript = toHostTranscript(messages);
-  const through = transcript[throughIndex];
-  return {
-    throughMessageId: through.id,
-    activePrefixHash: await activePrefixHash(transcript, through.id),
-    fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
-  };
 }
 
 /**
@@ -807,7 +831,7 @@ async function adoptForkedChatState(payload: ChatForkedPayload, userId: string):
 
   if (!replay) {
     const snapshot = await rt.state.exportPortableSnapshot(sourceScope, head.nodeId);
-    const created = await rt.state.importChatFork(forkScope, snapshot, await forkBoundary(forkMessages, forkCut), { sourceChatId, forkedAtMessageId });
+    const created = await rt.state.importChatFork(forkScope, snapshot, await checkpointBoundary(rt, forkScope, forkMessages.slice(0, forkCut + 1)), { sourceChatId, forkedAtMessageId });
     publish(userId, { phase: 'fork_state_adopted', chatId: forkedChatId, sourceChatId, forkedAtMessageId, finalNodeId: created.nodeId, finalStateHash: created.stateHash, replayedReply: false });
     return;
   }
@@ -816,7 +840,7 @@ async function adoptForkedChatState(payload: ChatForkedPayload, userId: string):
   const before = await rt.state.materializer.materialize(sourceScope, replay.anchor.initialBaseNodeId);
   const after = await rt.state.materializer.materialize(sourceScope, head.nodeId);
   const snapshot = await rt.state.exportPortableSnapshot(sourceScope, replay.anchor.initialBaseNodeId);
-  const base = await rt.state.importChatFork(forkScope, snapshot, await forkBoundary(forkMessages, forkCut - 1), { sourceChatId, forkedAtMessageId });
+  const base = await rt.state.importChatFork(forkScope, snapshot, await checkpointBoundary(rt, forkScope, forkMessages.slice(0, forkCut)), { sourceChatId, forkedAtMessageId });
 
   const forkReply = forkMessages[forkCut];
   const reconciled = await rt.variants.reconcileWholesale(forkScope, String(forkReply.id), swipeObservations(forkReply));
@@ -1031,10 +1055,7 @@ async function prepareGeneration(context: { userId: string; chatId: string; gene
       activeBaseArtifact.value.kind === 'fork' &&
       activeBaseArtifact.value.provenance?.source === 'portable-snapshot'
     ) {
-      const allBoundaryIndex = rawAll.findIndex(message => String(message.id) === boundaryMessageId);
-      if (allBoundaryIndex >= 0) {
-        suppressedHistoryMessageIds = rawAll.slice(0, allBoundaryIndex + 1).map(message => String(message.id));
-      }
+      suppressedHistoryMessageIds = await preImportMessageIds(rt, scope, rawAll, raw, boundaryMessageId);
     }
   }
 
@@ -1604,7 +1625,7 @@ async function finalizeModelCommit(payload: GenerationEndedPayload): Promise<voi
       publish(userId, { phase: 'unreconciled', chatId: payload.chatId, generationId: payload.generationId, reason: 'GENERATION_ENDED messageId not found in chat' });
       return;
     }
-    const reconciled = await rt.variants.reconcileWholesale(pending.scope, saved.id, swipeObservations(saved));
+    const reconciled = await reconcileGeneratedReply(rt, pending.scope, saved);
     if (reconciled.status !== 'ok' || !reconciled.index) {
       publish(userId, { phase: 'unreconciled', chatId: payload.chatId, messageId: saved.id, reason: reconciled.reason ?? 'variant reconciliation ambiguous' });
       return;
@@ -1660,9 +1681,12 @@ async function finalizeModelCommit(payload: GenerationEndedPayload): Promise<voi
       toHostTranscript(filterTranscriptForGeneration(messages, pending.generationType, saved.id)),
     );
     if (compatible.health !== 'ok' || compatible.nodeId !== pending.baseNodeId || compatible.stateHash !== pending.baseStateHash) {
-      await writeEvidence(saved, variantId, swipeId, storedMessageTextHash, 'unreconciled', null, pending.baseNodeId, baseEvidenceHashes);
-      publish(userId, { phase: 'model_commit_conflict', chatId: payload.chatId, generationId: payload.generationId, messageId: saved.id, variantId, expectedBaseNodeId: pending.baseNodeId, currentCompatibleNodeId: compatible.nodeId, health: compatible.health, diagnosticNoPatchProbe: pending.diagnosticNoPatchProbe === true });
-      return;
+      // The player deleted or swiped the previous reply while this one was being
+      // written. It still owns the state it was written on, plus its own patch.
+      traceInternal(userId, 'history_changed_during_generation', {
+        chatId: payload.chatId, generationId: payload.generationId, messageId: saved.id,
+        baseNodeId: pending.baseNodeId, currentNodeId: compatible.nodeId, health: compatible.health,
+      });
     }
 
     let finalized;
@@ -1785,7 +1809,7 @@ async function reconcileStoppedGeneration(payload: GenerationStoppedPayload): Pr
       return;
     }
 
-    const reconciled = await rt.variants.reconcileWholesale(pending.scope, saved.id, swipeObservations(saved));
+    const reconciled = await reconcileGeneratedReply(rt, pending.scope, saved);
     if (reconciled.status !== 'ok' || !reconciled.index) {
       publish(userId, {
         phase: 'stopped_unreconciled',
@@ -1898,6 +1922,18 @@ async function reconcileStoppedGeneration(payload: GenerationStoppedPayload): Pr
   } finally {
     contexts.release(pending);
   }
+}
+
+/**
+ * Index the swipes of a reply the model has just finished. Its own slot is a
+ * new reply: it may reuse the slot's staged identity, but never one that
+ * already owns a state.
+ */
+async function reconcileGeneratedReply(rt: UserRuntime, scope: StateScope, message: LumiChatMessage) {
+  const swipeId = Number.isInteger(message.swipe_id) ? message.swipe_id : 0;
+  const staged = (await rt.variants.read(scope, String(message.id)))?.bySwipeIndex[swipeId];
+  const taken = staged ? await rt.anchors.read(scope, staged) : null;
+  return rt.variants.reconcileWholesale(scope, String(message.id), swipeObservations(message), taken ? { regenerated: swipeId } : {});
 }
 
 async function refreshKnownVariantContent(
@@ -2455,13 +2491,7 @@ spindle.onFrontendMessage(async (payload: any, userId) => {
           return;
         }
 
-        const transcript = toHostTranscript(before.messages);
-        const last = transcript.at(-1);
-        const boundary = last ? {
-          throughMessageId: last.id,
-          activePrefixHash: await activePrefixHash(transcript, last.id),
-          fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
-        } : undefined;
+        const boundary = await checkpointBoundary(rt, scope, before.messages);
 
         const staged = await rt.state.stagePortableSnapshotCheckpoint(scope, portable, boundary, requestId);
         await bindStagedCheckpointRoot(rt, scope, before.head, staged, boundary);
@@ -2507,13 +2537,7 @@ spindle.onFrontendMessage(async (payload: any, userId) => {
       }
 
       const messages = await spindle.chat.getMessages(chatId);
-      const transcript = toHostTranscript(messages);
-      const last = transcript.at(-1);
-      const boundary = last ? {
-        throughMessageId: last.id,
-        activePrefixHash: await activePrefixHash(transcript, last.id),
-        fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
-      } : undefined;
+      const boundary = await checkpointBoundary(rt, scope, messages);
 
       const created = await rt.state.importPortableSnapshot(scope, portable, boundary);
       const projection = await rt.state.getProjectionForNode(scope, created.nodeId);
@@ -2524,7 +2548,7 @@ spindle.onFrontendMessage(async (payload: any, userId) => {
         sourceSnapshotHash: portable?.snapshotHash ?? null,
         turn: Number(created.state.Narrative.Turn) || 0,
         gameStarted: created.state.GameStarted === true,
-        suppressedPreImportMessageCount: boundary ? transcript.length : 0,
+        suppressedPreImportMessageCount: boundary ? messages.findIndex(message => String(message.id) === boundary.throughMessageId) + 1 : 0,
       });
       spindle.sendToFrontend({
         type: 'ffmvu_snapshot_import_result', ok: true, requestId, chatId,
@@ -2566,13 +2590,7 @@ spindle.onFrontendMessage(async (payload: any, userId) => {
         return;
       }
       const messages = await spindle.chat.getMessages(chatId);
-      const transcript = toHostTranscript(messages);
-      const last = transcript.at(-1);
-      const boundary = last ? {
-        throughMessageId: last.id,
-        activePrefixHash: await activePrefixHash(transcript, last.id),
-        fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
-      } : undefined;
+      const boundary = await checkpointBoundary(rt, scope, messages);
       const created = await rt.state.importLegacyState(scope, payload.legacy, boundary);
       publish(userId, {
         phase: 'legacy_import_complete', chatId, requestId,
@@ -2627,13 +2645,7 @@ spindle.onFrontendMessage(async (payload: any, userId) => {
       }
 
       const messages = await spindle.chat.getMessages(chatId);
-      const transcript = toHostTranscript(messages);
-      const last = transcript.at(-1);
-      const boundary = last ? {
-        throughMessageId: last.id,
-        activePrefixHash: await activePrefixHash(transcript, last.id),
-        fingerprintVersion: ACTIVE_PREFIX_FINGERPRINT_VERSION,
-      } : undefined;
+      const boundary = await checkpointBoundary(rt, scope, messages);
       const created = await rt.state.startNewGame(scope, gameStart, boundary);
       publish(userId, {
         phase: 'new_game_complete', chatId, requestId,
@@ -2691,6 +2703,7 @@ spindle.onFrontendMessage(async (payload: any, userId) => {
         headNodeId: materialized.nodeId, headStateHash: materialized.stateHash,
         variantId: resolved.head.variantId ?? null,
         generationPending: Boolean(contexts.getForScope(scope)),
+        untrackedReplies: resolved.head.untrackedMessageIds?.length ?? 0,
         state: materialized.state,
       }, userId);
     } catch (error) {

@@ -5,6 +5,7 @@ export declare const commitPath: (scope: StateScope, id: string) => string;
 export declare const revisionPath: (scope: StateScope, id: string) => string;
 export declare const anchorPath: (scope: StateScope, variantId: string) => string;
 export declare const rootAnchorPath: (scope: StateScope) => string;
+export declare const retiredRootPath: (scope: StateScope, baseId: string) => string;
 export declare const attemptPath: (scope: StateScope, attemptId: string) => string;
 export declare const attemptPrefix: (scope: StateScope) => string;
 export declare const variantIndexPath: (scope: StateScope, messageId: string) => string;
