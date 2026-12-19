@@ -16,6 +16,7 @@ export const WORLD_CSS = `
   .wd-person { display:grid; grid-template-columns:44px minmax(0,1fr); gap:0 13px; padding:11px 0; border-top:1px dashed rgba(255,255,255,.14); line-height:1.32; overflow-wrap:anywhere; cursor:pointer; }
   .wd-person:first-child { border-top:0; padding-top:4px; }
   .wd-person:hover { background:rgba(0,229,255,.04); }
+  .wd-person > .ov-face { width:44px; height:44px; font-size:17px; }
   .wd-text { min-width:0; }
   .wd-name { display:flex; flex-wrap:wrap; align-items:baseline; gap:1px 10px; }
   .wd-name b { min-width:0; color:#f3fbff; font-size:17px; }

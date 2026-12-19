@@ -19,6 +19,7 @@ export const FAMILIARS_CSS = `
   .fm-card.active { border-color:var(--accent-primary); background:rgba(0,229,255,.2); cursor:default; }
   .fm-card.away { opacity:.62; }
   .fm-card.away.active { opacity:1; }
+  .fm-card .ov-face { width:44px; height:44px; font-size:17px; }
   .fm-card-text { flex:1; min-width:0; display:flex; flex-direction:column; gap:4px; line-height:1.25; overflow-wrap:anywhere; }
   .fm-card-top { display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; min-width:0; }
   .fm-card-top b { flex:1 1 auto; min-width:0; max-width:100%; color:#f3fbff; font-size:16.5px; }
@@ -48,7 +49,7 @@ export const FAMILIARS_CSS = `
   .fm-caps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
   .fm-caps .ov-capsule { grid-template-columns:minmax(0,1fr); grid-template-rows:minmax(84px,1fr) auto auto; justify-items:center; row-gap:3px; text-align:center; }
   .fm-caps .ov-capsule-track { width:36px; height:100%; max-height:250px; align-self:center; border-radius:18px; }
-  .fm-caps .ov-capsule-name { order:1; padding:0; }
+  .fm-caps .ov-capsule-name { order:1; padding:0; font-size:14px; }
   .fm-caps .ov-capsule-num { order:2; }
   .fm-caps .ov-capsule-num, .fm-caps .ov-capsule-num small { font-size:16px; }
   .fm-caps .ov-capsule-num small { margin-top:1px; }
@@ -295,13 +296,13 @@ export const FM_AXES: Array<[string, string, string, boolean]> = [
   ['Доверие', 'Bond', '#69f0ae', true], ['Влечение', 'Sparks', '#ff80ab', false], ['Обида', 'Grudge', '#ffab40', false], ['Страх', 'Fear', '#b39ddb', false],
 ];
 
-/** Affection, the axes of the relationship and its words, for any tab. */
-export function familiarBond(state: TabHooks['state'], id: string, place = 'ov'): HTMLElement {
+/** Affection, the axes of the relationship and its words. */
+function fmBond(state: TabHooks['state'], id: string): HTMLElement {
   const member = asRecord(asRecord(state.Familiar)[id]);
   const relation = fmRelation(state, [id, statusText(member.ID, id)]);
   const axes = ovEl('div', 'fm-axes');
-  axes.appendChild(fmAxis('Привязанность', place + ':' + id + ':affection', ovNum(member, 'Affection'), 'linear-gradient(90deg,#ff5c8d,#ff80ab)'));
-  if (relation) for (const [label, field, color, centred] of FM_AXES) axes.appendChild(fmAxis(label, place + ':' + id + ':' + field, ovNum(relation, field) ?? 0, color, centred));
+  axes.appendChild(fmAxis('Привязанность', 'fm:' + id + ':affection', ovNum(member, 'Affection'), 'linear-gradient(90deg,#ff5c8d,#ff80ab)'));
+  if (relation) for (const [label, field, color, centred] of FM_AXES) axes.appendChild(fmAxis(label, 'fm:' + id + ':' + field, ovNum(relation, field) ?? 0, color, centred));
   const bond = ovEl('div', 'fm-bond');
   bond.appendChild(axes);
   const said = fmSaid(relation);
@@ -310,7 +311,7 @@ export function familiarBond(state: TabHooks['state'], id: string, place = 'ov')
 }
 
 function fmAttitude(item: FmMember, hooks: TabHooks, wide: boolean): HTMLElement {
-  const bond = familiarBond(hooks.state, item.id, 'fm');
+  const bond = fmBond(hooks.state, item.id);
   return tkCard(wide && bond.childElementCount > 1 ? 'fm-wide' : '', tkHead('Отношение к герою'), bond);
 }
 

@@ -17,8 +17,6 @@ export interface OverviewHooks {
   imageFor(path: string): string;
   deleteQuest(key: string, title: string): void;
   openFamiliar(id: string): void;
-  /** How a familiar feels about the player; shown when there is one familiar to show. */
-  bond(id: string): HTMLElement;
 }
 
 const OV_SVG_NS = 'http://www.w3.org/2000/svg';
@@ -56,20 +54,20 @@ const OV_GRADIENTS: Record<OvVesselKind, [string, string]> = {
 export const OVERVIEW_CSS = `
   #tab-tab-1.tab-content.active { display:flex; flex-direction:column; }
   .ov-defs { position:absolute; width:0; height:0; overflow:hidden; }
-  .ov-grid { flex:1 1 0; min-height:700px; display:grid; grid-template-columns:264px minmax(0,1fr) 264px; grid-template-rows:auto minmax(0,1fr) auto; gap:8px; color:var(--text-primary); font-size:16px; line-height:1.35; }
+  .ov-grid { flex:1 1 0; min-height:700px; display:grid; grid-template-columns:250px minmax(0,1fr) 250px; grid-template-rows:auto minmax(0,1fr) auto; gap:8px; color:var(--text-primary); font-size:15px; line-height:1.35; }
   .ov-card { min-width:0; min-height:0; background:var(--background-card); border:1px solid var(--border-color); border-radius:8px; padding:10px 12px; overflow:hidden; }
   .ov-col { display:flex; flex-direction:column; gap:8px; min-width:0; min-height:0; }
   .ov-muted { color:var(--text-secondary); }
   .ov-ellip { min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .ov-cap { flex:none; font-size:13px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--text-secondary); }
-  .ov-head { flex:none; display:flex; flex-wrap:wrap; justify-content:space-between; align-items:baseline; gap:0 14px; padding-bottom:5px; margin-bottom:2px; border-bottom:1px solid var(--border-color); color:var(--accent-primary); font-size:15px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
+  .ov-cap { flex:none; font-size:12px; font-weight:700; letter-spacing:.07em; text-transform:uppercase; color:var(--text-secondary); }
+  .ov-head { flex:none; display:flex; justify-content:space-between; align-items:baseline; gap:10px; padding-bottom:5px; margin-bottom:2px; border-bottom:1px solid var(--border-color); color:var(--accent-primary); font-size:14px; font-weight:700; letter-spacing:.05em; text-transform:uppercase; }
   .ov-head.ov-head-solo { padding-bottom:0; margin-bottom:0; border-bottom:0; }
-  .ov-head-note { min-width:0; color:var(--text-secondary); font-size:14.5px; font-weight:400; letter-spacing:0; text-transform:none; }
+  .ov-head-note { min-width:0; color:var(--text-secondary); font-size:13px; font-weight:400; letter-spacing:0; text-transform:none; }
 
-  .ov-world { grid-column:1/-1; min-height:46px; padding:7px 14px; box-sizing:border-box; display:flex; align-items:center; gap:14px; line-height:1.25; }
+  .ov-world { grid-column:1/-1; min-height:46px; padding:5px 14px; box-sizing:border-box; display:flex; align-items:center; gap:14px; line-height:1.25; }
   .ov-world > span { min-width:0; overflow-wrap:anywhere; }
-  .ov-world > .ov-world-time { flex:none; color:#f3fbff; font:700 21px/1 ui-monospace,SFMono-Regular,Consolas,monospace; }
-  .ov-world > .ov-sep { align-self:center; height:22px; }
+  .ov-world > .ov-world-time, .ov-world > .ov-sep { flex:none; }
+  .ov-world-time { color:#f3fbff; font:700 20px/1 ui-monospace,SFMono-Regular,Consolas,monospace; }
   .ov-sep { flex:none; width:1px; height:20px; background:var(--border-color); }
 
   .ov-hero { flex:none; display:flex; flex-direction:column; gap:10px; }
@@ -81,10 +79,10 @@ export const OVERVIEW_CSS = `
   .ov-avatar .ov-avatar-edit { width:20px; height:20px; right:-5px; bottom:-5px; font-size:11px; opacity:0; transition:opacity .15s; }
   .ov-avatar:hover .ov-avatar-edit, .ov-avatar .ov-avatar-edit:focus-visible { opacity:1; }
   .ov-name-row { display:flex; align-items:center; gap:7px; min-width:0; }
-  .ov-name { min-width:0; color:#f3fbff; font-size:18px; font-weight:700; line-height:1.2; overflow-wrap:break-word; hyphens:auto; }
+  .ov-name { min-width:0; color:#f3fbff; font-size:17px; font-weight:700; line-height:1.2; overflow-wrap:break-word; hyphens:auto; }
   .ov-info { flex:none; width:18px; height:18px; padding:0; display:grid; place-items:center; border:1px solid var(--border-color); border-radius:50%; background:transparent; color:var(--text-secondary); font:italic 700 11px/1 Georgia,serif; cursor:pointer; }
   .ov-info:hover { border-color:var(--accent-primary); color:var(--accent-primary); }
-  .ov-sub { color:var(--text-secondary); font-size:14px; }
+  .ov-sub { color:var(--text-secondary); font-size:13px; }
   .ov-caps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px; }
   .ov-capsule { display:grid; grid-template-columns:30px minmax(0,1fr); column-gap:7px; row-gap:4px; align-items:center; min-width:0; }
   .ov-capsule-track { position:relative; width:30px; height:100px; overflow:hidden; border:1px solid rgba(196,239,249,.46); border-radius:16px; background:rgba(127,163,175,.42); box-shadow:inset 0 0 0 1px rgba(0,0,0,.12); }
@@ -94,90 +92,68 @@ export const OVERVIEW_CSS = `
   .ov-st { background:linear-gradient(180deg,#69e8aa,#2fcf82); }
   .ov-capsule-num { min-width:0; color:#eefaff; font:700 15px/1.15 ui-monospace,SFMono-Regular,Consolas,monospace; }
   .ov-capsule-num small { display:block; margin-top:8px; color:#8fc6d8; font-size:15px; font-weight:500; }
-  .ov-capsule-name { grid-column:1/-1; padding-left:4px; color:var(--text-secondary); font-size:14px; font-weight:700; }
+  .ov-capsule-name { grid-column:1/-1; padding-left:4px; color:var(--text-secondary); font-size:13px; font-weight:700; }
   .ov-attrs { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:4px 12px; padding-top:9px; border-top:1px solid var(--border-color); }
-  .ov-attr { display:flex; justify-content:space-between; align-items:baseline; font-size:14px; }
+  .ov-attr { display:flex; justify-content:space-between; align-items:baseline; font-size:13px; }
   .ov-attr span { color:var(--text-secondary); }
-  .ov-attr b { color:#f3fbff; font-size:16px; }
+  .ov-attr b { color:#f3fbff; font-size:15px; }
 
-  .ov-kit { flex:1; display:flex; flex-direction:column; gap:10px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
+  .ov-kit { flex:1; display:flex; flex-direction:column; gap:10px; overflow-y:auto; }
   .ov-kit > * { flex:none; }
   .ov-line { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px 8px; min-width:0; }
-  .ov-cond { min-width:0; padding:1px 7px; border:1px solid var(--border-color); border-radius:4px; font-size:14.5px; line-height:1.3; overflow-wrap:anywhere; }
+  .ov-cond { padding:0 6px; border:1px solid var(--border-color); border-radius:4px; font-size:13px; overflow-wrap:anywhere; }
   .ov-cond.sev-moderate { border-color:rgba(255,213,79,.6); color:#ffe082; }
   .ov-cond.sev-high { border-color:rgba(255,138,128,.7); color:#ffb4ab; }
-  .ov-list { display:flex; flex-direction:column; gap:4px; overflow-wrap:anywhere; line-height:1.25; }
+  .ov-list { display:flex; flex-direction:column; gap:3px; overflow-wrap:anywhere; }
   .ov-worn { padding-left:10px; text-indent:-10px; }
-  .ov-worn::before { content:'·'; display:inline-block; width:10px; text-indent:0; color:var(--accent-primary); font-weight:700; }
 
   .ov-scene { flex:none; display:flex; flex-direction:column; gap:7px; padding:9px 12px; }
-  .ov-focus { flex:1; min-width:0; color:#f3fbff; font-size:17px; font-weight:700; line-height:1.3; overflow-wrap:anywhere; }
+  .ov-focus { flex:1; min-width:0; overflow-wrap:anywhere; line-height:1.3; color:#f3fbff; font-size:16px; font-weight:700; }
   .ov-scene .ov-line { flex-wrap:nowrap; align-items:baseline; }
   .ov-chips { display:flex; flex-wrap:wrap; gap:5px 6px; min-width:0; }
-  .ov-chip { min-width:0; max-width:100%; box-sizing:border-box; padding:1px 11px; border:1px solid rgba(0,229,255,.35); border-radius:13px; background:rgba(0,229,255,.06); font-size:15px; overflow-wrap:anywhere; }
+  .ov-chip { min-width:0; max-width:100%; padding:1px 10px; border:1px solid rgba(0,229,255,.35); border-radius:12px; background:rgba(0,229,255,.06); font-size:14px; overflow-wrap:anywhere; }
   .ov-chip span { color:var(--text-secondary); }
 
-  .ov-fams { flex:1; container:fams / size; display:flex; flex-direction:column; padding:9px 12px; }
-  .ov-fam-list { flex:1; min-height:0; display:flex; flex-direction:column; justify-content:safe space-evenly; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
-  .ov-fam { flex:0 0 auto; padding:8px 0; display:grid; grid-template-columns:minmax(0,1fr) 190px 104px; gap:6px 16px; align-items:center; border-top:1px dashed rgba(255,255,255,.1); cursor:pointer; }
+  .ov-fams { flex:1; display:flex; flex-direction:column; padding:9px 12px; }
+  /* Rows share the height up to 124px, and grow past it only when the text needs it. */
+  .ov-fam-list { flex:1; min-height:0; display:grid; grid-auto-rows:minmax(min-content,124px); align-content:start; overflow-y:auto; }
+  .ov-fam-list.ov-npc-list { grid-auto-rows:min-content; }
+  .ov-fam { min-height:82px; display:grid; grid-template-columns:172px 180px 92px minmax(0,1fr); column-gap:12px; align-items:center; border-top:1px dashed rgba(255,255,255,.1); cursor:pointer; }
   .ov-fam:first-child { border-top:0; }
   .ov-fam:hover { background:rgba(0,229,255,.04); }
-  .ov-who { display:flex; align-items:center; gap:11px; min-width:0; }
-  .ov-face { position:relative; flex:none; width:44px; height:44px; overflow:hidden; display:grid; place-items:center; border:1px solid var(--accent-primary); border-radius:50%; background:rgba(0,229,255,.05); color:var(--text-secondary); font-size:17px; font-weight:700; }
-  .ov-face img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:50% 15%; cursor:zoom-in; }
-  .ov-who-text { min-width:0; overflow-wrap:anywhere; line-height:1.28; }
-  .ov-who-name { color:#f3fbff; font-weight:700; }
-  .ov-who-where { color:var(--text-secondary); font-size:14.5px; }
-  .ov-who-text .ov-mood { margin-top:3px; }
-  /* One or two familiars get the room there is: a real portrait and labelled needs. */
-  .ov-fam.ov-pair { flex:1 1 0; min-height:190px; max-height:330px; grid-template-columns:auto minmax(0,1fr) 196px; grid-template-rows:auto minmax(0,1fr); align-items:start; }
-  .ov-fam.ov-solo { flex:1 1 0; min-height:250px; max-height:none; grid-template-columns:auto minmax(0,1fr); grid-template-rows:repeat(4,auto); align-content:space-evenly; gap:12px 20px; align-items:start; }
-  .ov-fam.ov-big > .ov-face { grid-row:1/-1; width:72px; height:72px; font-size:28px; }
-  .ov-fam.ov-big > .ov-face.ov-photo { align-self:stretch; width:150px; height:auto; border-radius:8px; }
-  .ov-fam.ov-solo > .ov-face.ov-photo { width:250px; margin:8px 0; }
-  .ov-solo .fm-bond { padding-top:10px; border-top:1px dashed rgba(255,255,255,.12); }
-  .ov-solo .fm-axes { gap:8px; }
-  @container fams (max-height:560px) { .ov-solo .fm-said { display:none; } }
-  @container fams (max-height:500px) { .ov-solo .fm-bond { display:none; } }
-  .ov-fam.ov-pair > .ov-who-text { grid-column:2/-1; }
-  .ov-big .ov-who-name { font-size:19px; }
-  .ov-big .ov-who-where, .ov-big .ov-mood { font-size:15.5px; }
-  .ov-big .ov-bars { gap:9px; }
-  .ov-big .ov-bar { font-size:15px; }
-  .ov-big .ov-bar-track { height:9px; border-radius:5px; }
-  .ov-big .ov-bar-val { font-size:14.5px; }
-  .ov-solo .ov-needs { grid-template-columns:repeat(2,minmax(min-content,1fr)); gap:14px 18px; }
-  .ov-solo .ov-need { gap:10px; font-size:18px; }
-  .ov-solo .ov-need .ov-vessel { width:30px; height:30px; }
-  .ov-solo .ov-need .ov-vessel-line { stroke-width:2.6; }
-  .ov-need-name { flex:1; color:var(--text-secondary); font-size:15.5px; font-weight:400; }
-  .ov-need-name small { display:block; color:#cfe8f0; font-size:14px; }
-  .ov-npc { max-height:none; flex:none; grid-template-columns:minmax(0,1fr) minmax(0,1fr); align-items:start; cursor:default; }
-  .ov-npc:hover { background:transparent; }
+  .ov-npc { min-height:0; padding:9px 0; grid-template-columns:250px minmax(0,1fr); align-items:start; cursor:default; }
+  .ov-npc .ov-who { align-items:flex-start; }
   .ov-clamp2 { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; white-space:normal; }
-  .ov-bars { display:flex; flex-direction:column; gap:5px; min-width:0; }
-  .ov-bar { display:grid; grid-template-columns:24px minmax(0,1fr) minmax(64px,auto); align-items:center; gap:7px; font-size:14px; }
+  .ov-npc:hover { background:transparent; }
+  .ov-who { display:flex; align-items:center; gap:9px; min-width:0; }
+  .ov-face { position:relative; flex:none; width:36px; height:36px; overflow:hidden; display:grid; place-items:center; border:1px solid var(--accent-primary); border-radius:50%; background:rgba(0,229,255,.05); color:var(--text-secondary); font-size:15px; font-weight:700; }
+  .ov-face img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; cursor:zoom-in; }
+  .ov-who-text { min-width:0; overflow-wrap:anywhere; line-height:1.25; }
+  .ov-who-name { color:#f3fbff; font-weight:700; }
+  .ov-who-where { color:var(--text-secondary); font-size:13px; }
+  .ov-bars { display:flex; flex-direction:column; gap:5px; }
+  .ov-bar { display:grid; grid-template-columns:22px minmax(0,1fr) minmax(64px,auto); align-items:center; gap:6px; font-size:13px; }
   .ov-bar > span:first-child { color:var(--text-secondary); font-weight:700; }
   .ov-bar-track { height:6px; overflow:hidden; border-radius:3px; background:rgba(0,0,0,.5); }
   .ov-bar-fill { width:0; height:100%; border-radius:3px; transition:width .9s cubic-bezier(.22,.8,.3,1); }
-  .ov-bar-val { color:#cfe8f0; font:13.5px/1 ui-monospace,SFMono-Regular,Consolas,monospace; text-align:right; white-space:nowrap; }
+  .ov-bar-val { color:#cfe8f0; font:12.5px/1 ui-monospace,SFMono-Regular,Consolas,monospace; text-align:right; white-space:nowrap; }
   .ov-needs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:5px 8px; }
-  .ov-need { display:flex; align-items:center; gap:6px; color:#f3fbff; font-size:15px; font-weight:700; }
-  .ov-mood { min-width:0; font-size:15px; line-height:1.3; overflow-wrap:anywhere; }
+  .ov-need { display:inline-flex; align-items:center; gap:5px; color:#f3fbff; font-size:14px; font-weight:700; }
+  .ov-mood { min-width:0; font-size:14px; overflow-wrap:anywhere; }
   .ov-mood span { color:var(--text-secondary); }
-  .ov-empty { color:#90a4ae; font-size:15px; padding:8px 0; }
+  .ov-empty { color:#90a4ae; font-size:14px; padding:8px 0; }
 
   .ov-phys { display:flex; flex-direction:column; padding:9px 12px; }
   .ov-phys-row { flex:1; min-height:0; display:flex; align-items:center; gap:10px; border-bottom:1px dashed rgba(255,255,255,.1); }
   .ov-phys-row:last-child { border-bottom:0; }
   .ov-phys-text { flex:1; min-width:min-content; }
-  .ov-phys-band { color:#cfe8f0; font-size:14.5px; line-height:1.2; }
+  .ov-phys-band { color:#cfe8f0; font-size:13px; }
   .ov-phys-num { color:#f3fbff; font:700 20px/1 ui-monospace,SFMono-Regular,Consolas,monospace; white-space:nowrap; }
-  .ov-phys-num small { color:var(--text-secondary); font-size:13px; font-weight:400; }
+  .ov-phys-num small { color:var(--text-secondary); font-size:12px; font-weight:400; }
   .ov-phys-num.ov-stack { display:flex; flex-direction:column; align-items:flex-end; gap:3px; }
   .ov-body { flex:none; display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 10px; padding-top:8px; font-size:14px; }
   .ov-body b { color:#f3fbff; font-size:15px; }
-  .ov-buffs { padding:0; border:0; background:transparent; color:var(--text-secondary); font:inherit; font-size:14.5px; text-align:left; text-decoration:underline dotted rgba(129,212,250,.5); text-underline-offset:3px; cursor:pointer; }
+  .ov-buffs { padding:0; border:0; background:transparent; color:var(--text-secondary); font:inherit; font-size:13px; text-decoration:underline dotted rgba(129,212,250,.5); text-underline-offset:3px; cursor:pointer; }
   .ov-buffs:hover { color:var(--accent-primary); }
 
   .ov-vessel { flex:none; width:40px; height:40px; overflow:visible; }
@@ -189,32 +165,31 @@ export const OVERVIEW_CSS = `
   .ov-fill { transition:transform .9s cubic-bezier(.22,.8,.3,1); }
 
   .ov-quests { grid-column:1/-1; display:flex; flex-direction:column; gap:6px; padding:9px 12px; }
-  .ov-quest-list { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 8px * (var(--ov-quests,3) - 1)) / var(--ov-quests,3)); gap:8px; overflow-x:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
-  .ov-quest { position:relative; min-width:0; box-sizing:border-box; display:flex; flex-direction:column; gap:3px; padding:7px 10px; border-left:3px solid var(--accent-primary); border-radius:4px; background:rgba(255,255,255,.05); cursor:pointer; }
+  .ov-quest-list { display:grid; grid-auto-flow:column; grid-auto-columns:calc((100% - 16px) / 3); gap:8px; overflow-x:auto; }
+  .ov-quest { position:relative; min-width:0; display:flex; flex-direction:column; gap:3px; padding:7px 10px; border-left:3px solid var(--accent-primary); border-radius:4px; background:rgba(255,255,255,.05); cursor:pointer; }
   .ov-quest:hover { background:rgba(0,229,255,.07); }
   .ov-quest-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; min-width:0; padding-right:20px; }
-  .ov-quest-title { min-width:0; color:#f3fbff; font-weight:700; line-height:1.25; overflow-wrap:anywhere; }
-  .ov-quest-diff { flex:none; padding:1px 6px; border-radius:4px; background:#333; font-size:13.5px; }
-  .ov-quest-desc { color:var(--text-secondary); font-size:15px; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
-  .ov-quest-reward { color:#ffd700; font-size:14.5px; overflow-wrap:anywhere; }
+  .ov-quest-title { min-width:0; color:#f3fbff; font-weight:700; overflow-wrap:anywhere; }
+  .ov-quest-diff { flex:none; padding:1px 6px; border-radius:4px; background:#333; font-size:12px; }
+  .ov-quest-desc { color:var(--text-secondary); font-size:13.5px; display:-webkit-box; -webkit-line-clamp:4; -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
+  .ov-quest-reward { color:#ffd700; font-size:13px; overflow-wrap:anywhere; }
   .ov-quest-del { position:absolute; top:5px; right:6px; padding:0 6px; border:1px solid rgba(255,100,100,.4); border-radius:4px; background:rgba(255,100,100,.2); color:#ff6b6b; font-size:13px; line-height:16px; cursor:pointer; opacity:0; transition:opacity .15s; }
   .ov-quest:hover .ov-quest-del, .ov-quest-del:focus-visible { opacity:1; }
   .ov-quest-del:disabled { display:none; }
 
   @container panel (max-width:1100px) {
-    .ov-grid { grid-template-columns:236px minmax(0,1fr) 232px; }
+    .ov-grid { grid-template-columns:232px minmax(0,1fr) 232px; }
+    .ov-fam { grid-template-columns:150px minmax(0,1fr) 96px; column-gap:10px; row-gap:3px; align-content:center; }
+    .ov-fam > .ov-who { grid-row:span 2; }
+    .ov-fam > .ov-mood { grid-column:2/-1; }
     .ov-phys-row { gap:8px; }
     .ov-phys-num { font-size:18px; }
-    .ov-fam { grid-template-columns:minmax(0,1fr) 104px; }
-    .ov-fam:not(.ov-big) > .ov-who { grid-column:1/-1; }
-    .ov-fam.ov-pair { grid-template-columns:auto minmax(0,1fr) 104px; }
-    .ov-fam.ov-solo > .ov-face.ov-photo { width:150px; }
-    .ov-solo .ov-needs { grid-template-columns:minmax(0,1fr); gap:8px; }
-    .ov-npc { grid-template-columns:minmax(0,1fr); }
+    .ov-npc > .ov-who { grid-row:auto; }
+    .ov-npc > .ov-mood { grid-column:auto; }
+    .ov-npc { grid-template-columns:200px minmax(0,1fr); }
   }
   @container panel (max-width:900px) {
     .ov-grid { flex:none; min-height:0; grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:none; }
-    .ov-fams { container-type:normal; }
     .ov-world, .ov-quests, .ov-center { grid-column:1/-1; }
     .ov-world { flex-wrap:wrap; gap:4px 14px; }
     .ov-quest-list { grid-auto-flow:row; grid-auto-columns:auto; }
@@ -355,7 +330,7 @@ function ovWorld(state: FFMVUState): HTMLElement {
   card.appendChild(ovEl('span', 'ov-sep'));
   card.appendChild(ovEl('span', '', ovStr(state.World, 'Weather') || '—'));
   card.appendChild(ovEl('span', 'ov-sep'));
-  card.appendChild(ovEl('span', '', ovStr(state.World, 'Location') || '—'));
+  card.appendChild(ovEl('span', 'ov-world-loc', ovStr(state.World, 'Location') || '—'));
   return card;
 }
 
@@ -487,6 +462,10 @@ function ovSceneNpcs(state: FFMVUState): OvNpc[] {
   });
 }
 
+function ovShortRole(role: string): string {
+  return role.split(/[;,(.]/)[0].trim();
+}
+
 function ovScene(state: FFMVUState, npcs: OvNpc[], withChips: boolean): HTMLElement {
   const card = ovEl('section', 'ov-card ov-scene');
   const scene = asRecord(asRecord(state.Narrative).Scene);
@@ -502,9 +481,8 @@ function ovScene(state: FFMVUState, npcs: OvNpc[], withChips: boolean): HTMLElem
     if (!npcs.length) chips.appendChild(ovEl('span', 'ov-muted', 'никого'));
     for (const npc of npcs) {
       const chip = ovEl('span', 'ov-chip', npc.name);
-      // A short role reads on the chip; a long one stays in the hint.
-      const role = npc.role.split(/[;,(.]/)[0].trim();
-      if (role && role.length <= 32) chip.appendChild(ovEl('span', '', ' · ' + role));
+      const role = ovShortRole(npc.role);
+      if (role) chip.appendChild(ovEl('span', '', ' · ' + role));
       chip.title = [npc.name, npc.role, npc.where].filter(Boolean).join('\n');
       chips.appendChild(chip);
     }
@@ -515,7 +493,7 @@ function ovScene(state: FFMVUState, npcs: OvNpc[], withChips: boolean): HTMLElem
 }
 
 function ovFace(name: string, src: string, hooks: OverviewHooks): HTMLElement {
-  const face = ovEl('div', 'ov-face' + (src ? ' ov-photo' : ''), name.slice(0, 1).toUpperCase());
+  const face = ovEl('div', 'ov-face', name.slice(0, 1).toUpperCase());
   if (src) {
     const image = ovEl('img');
     image.src = src;
@@ -551,13 +529,18 @@ function ovFamiliars(state: FFMVUState, npcs: OvNpc[], hooks: OverviewHooks): HT
     head.appendChild(ovEl('span', 'ov-head-note', 'фамильяров нет'));
     if (!npcs.length) list.appendChild(ovEl('div', 'ov-empty', 'Никого рядом.'));
     for (const npc of npcs) {
+      list.classList.add('ov-npc-list');
       const row = ovEl('div', 'ov-fam ov-npc');
       const who = ovEl('div', 'ov-who');
       const text = ovEl('div', 'ov-who-text');
-      text.append(ovEl('div', 'ov-who-name', npc.name), ovEl('div', 'ov-who-where', npc.role || '—'));
+      text.append(ovEl('div', 'ov-who-name', npc.name));
+      const role = ovEl('div', 'ov-who-where', npc.role || '—');
+      role.title = npc.role;
+      text.appendChild(role);
       who.append(ovFace(npc.name, '', hooks), text);
       const where = ovEl('div', 'ov-mood');
       where.append(ovEl('span', '', 'Где: '), document.createTextNode(npc.where || '—'));
+      where.title = npc.where;
       row.append(who, where);
       list.appendChild(row);
     }
@@ -566,29 +549,20 @@ function ovFamiliars(state: FFMVUState, npcs: OvNpc[], hooks: OverviewHooks): HT
   }
 
   head.appendChild(ovEl('span', '', 'Фамильяры · ' + entries.length));
-  const solo = entries.length === 1, big = entries.length <= 2;
   for (const { id, member } of entries) {
     const name = familiarDisplayName(member, id);
-    const row = ovEl('div', 'ov-fam' + (big ? ' ov-big' : '') + (solo ? ' ov-solo' : big ? ' ov-pair' : ''));
+    const row = ovEl('div', 'ov-fam');
     row.title = 'Открыть на вкладке Familiars';
     row.addEventListener('click', () => hooks.openFamiliar(id));
 
+    const who = ovEl('div', 'ov-who');
     const text = ovEl('div', 'ov-who-text');
     text.appendChild(ovEl('div', 'ov-who-name', name));
     const location = ovStr(member, 'Location');
     const present = ovGet(member, 'Is_present') === true;
-    text.appendChild(ovEl('div', 'ov-who-where', location && location !== 'Unspecified' ? location : present ? 'рядом' : 'неизвестно где'));
-    const moods = Object.values(asRecord(member.MentalStates))
-      .filter(isRecord)
-      .filter(entry => statusText(entry.Status, 'active') !== 'resolved')
-      .map(entry => statusText(entry.State, '').trim())
-      .filter(Boolean);
-    if (moods.length) {
-      const mood = ovEl('div', 'ov-mood');
-      mood.append(ovEl('span', '', 'Настрой: '), document.createTextNode(moods.join('; ')));
-      text.appendChild(mood);
-    }
-    const face = ovFace(name, hooks.imageFor('Familiar.' + id + '.Image'), hooks);
+    const whereText = location && location !== 'Unspecified' ? location : present ? 'рядом' : '—';
+    text.appendChild(ovEl('div', 'ov-who-where', whereText));
+    who.append(ovFace(name, hooks.imageFor('Familiar.' + id + '.Image'), hooks), text);
 
     const bars = ovEl('div', 'ov-bars');
     bars.append(
@@ -598,27 +572,28 @@ function ovFamiliars(state: FFMVUState, npcs: OvNpc[], hooks: OverviewHooks): HT
     );
 
     const needs = ovEl('div', 'ov-needs');
-    for (const [kind, field, label] of OV_NEEDS) {
+    const needSpecs: Array<[OvVesselKind, string, string]> = [
+      ['bladder', 'Bladder', 'Пузырь'], ['thirst', 'Thirst', 'Жажда'],
+      ['hunger', 'Hunger', 'Голод'], ['arousal', 'Arousal', 'Возбуждение'],
+    ];
+    for (const [kind, field, label] of needSpecs) {
       const value = ovNum(member, 'Physiology.' + field);
       const need = ovEl('span', 'ov-need');
       need.title = label + ': ' + ovShown(value);
-      need.appendChild(ovVessel(kind, 'fam:' + id + ':' + kind, ovNeedPct(value), true));
-      if (solo) {
-        const word = ovEl('span', 'ov-need-name', label);
-        word.appendChild(ovEl('small', '', ovBand(kind, value)));
-        need.appendChild(word);
-      }
-      need.appendChild(ovEl('span', '', ovShown(value)));
+      need.append(ovVessel(kind, 'fam:' + id + ':' + kind, ovNeedPct(value), true), ovEl('span', '', ovShown(value)));
       needs.appendChild(need);
     }
 
-    if (solo) row.append(face, text, bars, needs, hooks.bond(id));
-    else if (big) row.append(face, text, bars, needs);
-    else {
-      const who = ovEl('div', 'ov-who');
-      who.append(face, text);
-      row.append(who, bars, needs);
-    }
+    const moods = Object.values(asRecord(member.MentalStates))
+      .filter(isRecord)
+      .filter(entry => statusText(entry.Status, 'active') !== 'resolved')
+      .map(entry => statusText(entry.State, '').trim())
+      .filter(Boolean);
+    const mood = ovEl('div', 'ov-mood');
+    mood.append(ovEl('span', '', 'Настрой: '), document.createTextNode(moods.join(', ') || '—'));
+    mood.title = moods.join(', ');
+
+    row.append(who, bars, needs, mood);
     list.appendChild(row);
   }
   card.append(head, list);
@@ -720,7 +695,6 @@ function ovQuests(state: FFMVUState, hooks: OverviewHooks): HTMLElement {
     return card;
   }
   const list = ovEl('div', 'ov-quest-list');
-  list.style.setProperty('--ov-quests', String(Math.min(3, quests.length)));
   for (const [key, raw] of quests) {
     const quest = raw as MutableRecord;
     const title = statusText(quest.Name ?? quest.Title ?? quest.name, '').trim() || key.replace(/_+/g, ' ').trim();

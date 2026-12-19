@@ -9,7 +9,7 @@ import { TABKIT_CSS } from './statusmenu-tabkit.js';
 import { ATTRIBUTES_CSS, renderAttributesTab } from './statusmenu-attributes.js';
 import { ITEMS_CSS, renderItemsTab } from './statusmenu-items.js';
 import { renderWardrobeTab, WARDROBE_CSS } from './statusmenu-wardrobe.js';
-import { familiarBond, FAMILIARS_CSS, renderFamiliarsTab } from './statusmenu-familiars.js';
+import { FAMILIARS_CSS, renderFamiliarsTab } from './statusmenu-familiars.js';
 import { renderPeopleTab, renderWorldTab, WORLD_CSS } from './statusmenu-world.js';
 /** Tab bar, left to right. Overview keeps the container of the original template. */
 const TABS = [
@@ -595,7 +595,6 @@ export function renderLegacyStatusMenu(options) {
         showImage: src => showImage(shadow, src),
         imageFor,
         deleteQuest: (key, title) => confirmRemove(title, ['Mainchar', 'Quests', key]),
-        bond: id => familiarBond(options.state, id),
         openFamiliar: id => { hooks.selectOwner('familiar:' + id); openTab('familiars'); },
     });
     paintOverview();

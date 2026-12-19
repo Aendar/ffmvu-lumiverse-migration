@@ -7,6 +7,8 @@ export const TABKIT_CSS = `
   .tk-card { display:flex; flex-direction:column; gap:8px; }
   .tk-grow { flex:1 1 0; min-height:0; }
   .tk-scroll { flex:1 1 0; min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
+  .tk-card > .ov-head { flex-wrap:wrap; gap:0 14px; font-size:15px; }
+  .tk-card > .ov-head .ov-head-note { font-size:14.5px; }
   .tk-none { color:#90a4ae; font-size:15px; }
   .tk-entry { position:relative; min-width:0; padding:6px 0 5px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
   .tk-card > .tk-scroll > .tk-entry:first-child, .tk-list > .tk-entry:first-child, .tk-fit-col > .tk-entry:first-child { border-top:0; }
