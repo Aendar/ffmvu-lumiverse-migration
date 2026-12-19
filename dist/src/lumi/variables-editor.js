@@ -4,7 +4,7 @@ import { isRecord } from '../shared/domain/value-utils.js';
 import { isLabeledTupleAtPath } from '../shared/domain/tuple-paths.js';
 export const VARIABLES_EDITOR_CSS = `
   .ve-shell{display:flex;flex-direction:column;gap:8px;height:100%;min-height:0;color:var(--text-primary);}
-  .ve-toolbar{display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:4;padding:4px 0 8px;background:rgba(0,31,63,.96);}
+  .ve-toolbar{display:flex;align-items:center;gap:6px;position:sticky;top:0;z-index:4;padding:4px 8px 8px;background:rgba(0,31,63,.96);}
   .ve-search{flex:1;min-width:0;background:rgba(0,0,0,.22);border:1px solid var(--border-color);color:var(--text-primary);padding:7px 9px;border-radius:5px;outline:none;}
   .ve-search:focus{border-color:var(--accent-primary);box-shadow:0 0 0 1px rgba(0,229,255,.16);}
   .ve-hint{font-size:.88em;color:var(--text-secondary);min-width:0;flex:0 1 auto;}

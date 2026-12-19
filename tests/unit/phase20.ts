@@ -35,6 +35,6 @@ narrative.Relationships = { a: { A: 'npc_0001', B: 'npc_0003', Bond: 5 }, b: { A
 equal(wdPeople(state).map(person => person.name), ['Ольга', 'Ян'], 'people in the scene come first, familiars have their own tab');
 equal(fmRelation(state, ['npc_0001'])?.Bond, 7, 'the relationship with the player is found on either side');
 
-equal(statusGarments({ a: { Name: 'Сапоги', Slot: 'Feet' }, b: { Name: 'Плащ', Slot: 'Outerwear' }, c: { Name: 'Шляпа', Slot: 'Head', Worn: true } }).map(item => item.name), ['Шляпа', 'Плащ', 'Сапоги'], 'clothes go from head to feet');
+equal(statusGarments({ a: { Name: 'Сапоги', Slot: 'Feet' }, b: { Name: 'Плащ', Slot: 'Outerwear' }, c: { Name: 'Шляпа', Slot: 'Head', Worn: true } }).map(item => item.name), ['Плащ', 'Шляпа', 'Сапоги'], 'clothes go from the outside in and from the head down');
 
 console.log('phase20 panel checks passed: ' + passed);

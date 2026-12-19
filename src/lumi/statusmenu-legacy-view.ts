@@ -1,7 +1,7 @@
 import type { FFMVUState, JsonValue, MutableRecord } from '../shared/state-schema.js';
 import type { GuiImageRef, GuiIntent, GuiOwnerRef } from '../shared/domain/gui-intents.js';
 import { asRecord, isRecord } from '../shared/domain/value-utils.js';
-import { statusOwnerById, statusOwners, statusText } from './statusmenu-model.js';
+import { statusGarments, statusOwnerById, statusOwners, statusText, type StatusGarment } from './statusmenu-model.js';
 import { LEGACY_STATUS_BODY_HTML, LEGACY_STATUS_CSS } from './statusmenu-legacy-template.js';
 import { layerOf, presentOverlay } from './overlay-layer.js';
 import { renderVariablesEditor, VARIABLES_EDITOR_CSS } from './variables-editor.js';
@@ -10,7 +10,6 @@ import { DETAIL_CSS, detailNames, dtApply, hideDetail, showDetail } from './stat
 import { TABKIT_CSS, type TabHooks } from './statusmenu-tabkit.js';
 import { ATTRIBUTES_CSS, renderAttributesTab } from './statusmenu-attributes.js';
 import { ITEMS_CSS, renderItemsTab } from './statusmenu-items.js';
-import { renderWardrobeTab, WARDROBE_CSS } from './statusmenu-wardrobe.js';
 import { FAMILIARS_CSS, renderFamiliarsTab } from './statusmenu-familiars.js';
 import { renderPeopleTab, renderWorldTab, WORLD_CSS } from './statusmenu-world.js';
 
@@ -48,13 +47,13 @@ export interface LegacyStatusViewOptions {
   onUnsupported(action: string): void;
 }
 
-/** Tab bar, left to right. Overview keeps the container of the original template. */
+/** Tab bar, left to right. Overview and Wardrobe keep the containers of the original template. */
 const TABS: Array<{ tab: LegacyStatusTab; title: string; id: string }> = [
   { tab: 'overview', title: 'Overview', id: 'tab-tab-1' },
   { tab: 'attributes', title: 'Attributes', id: 'tab-attributes' },
   { tab: 'familiars', title: 'Familiars', id: 'tab-familiars' },
   { tab: 'items', title: 'Items', id: 'tab-items' },
-  { tab: 'wardrobe', title: 'Wardrobe', id: 'tab-wardrobe' },
+  { tab: 'wardrobe', title: 'Wardrobe', id: 'tab-outfits' },
   { tab: 'world', title: 'World', id: 'tab-world' },
   { tab: 'people', title: 'People', id: 'tab-people' },
   { tab: 'variables', title: 'Variables', id: 'tab-variables' },
@@ -179,6 +178,12 @@ const STATUS_LAYOUT_CSS = `
   .tab-nav { flex:0 0 auto; }
   .tab-btn { padding:10px 17px; white-space:nowrap; }
   .tab-content { flex:1 1 auto; height:auto; min-height:0; scrollbar-gutter:stable; }
+  /* Wardrobe: the original look, with its small print as large as on the other tabs. */
+  .outfit-toolbar-label, .outfit-owner-btn, .outfit-item-detail, .outfit-empty { font-size:15px; }
+  .outfit-panel-title { font-size:16px; }
+  .outfit-item-name { font-size:16px; }
+  .outfit-badge, .outfit-action, .outfit-status, .outfit-count { font-size:14px; }
+  .outfit-owner-btn { max-width:100%; overflow-wrap:anywhere; }
 `;
 
 function shadowCss(): string {
@@ -207,7 +212,6 @@ function shadowCss(): string {
     + ITEMS_CSS
     + FAMILIARS_CSS
     + WORLD_CSS
-    + WARDROBE_CSS
     + VARIABLES_EDITOR_CSS;
 }
 
@@ -447,6 +451,91 @@ function wireImages(root: ShadowRoot, state: FFMVUState, onIntent: (intent: GuiI
   });
 }
 
+function renderWardrobe(shadow: ShadowRoot, options: LegacyStatusViewOptions): void {
+  const tabs = shadow.getElementById('outfit-owner-tabs');
+  const status = shadow.getElementById('outfit-status');
+  const wornList = shadow.getElementById('outfit-worn-list');
+  const wardrobeList = shadow.getElementById('outfit-wardrobe-list');
+  const wornCount = shadow.getElementById('outfit-worn-count');
+  const wardrobeCount = shadow.getElementById('outfit-wardrobe-count');
+  if (!tabs || !status || !wornList || !wardrobeList) return;
+
+  const owners = statusOwners(options.state);
+  let selected = owners.some(owner => owner.id === options.selectedOwnerId) ? options.selectedOwnerId : owners[0]?.id || 'player';
+
+  const draw = () => {
+    tabs.replaceChildren();
+    for (const owner of owners) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'outfit-owner-btn' + (owner.id === selected ? ' active' : '');
+      button.textContent = owner.label;
+      button.addEventListener('click', () => {
+        selected = owner.id;
+        options.onOwner(selected);
+        draw();
+      });
+      tabs.appendChild(button);
+    }
+
+    const owner = statusOwnerById(options.state, selected);
+    const garments = statusGarments(owner.record.Outfit);
+    const worn = garments.filter(item => item.worn);
+    const stored = garments.filter(item => !item.worn);
+    status.textContent = garments.length ? 'Наряд записан' : 'Будет создан моделью при следующем RP-ходе';
+    if (wornCount) wornCount.textContent = String(worn.length);
+    if (wardrobeCount) wardrobeCount.textContent = String(stored.length);
+
+    const fill = (container: HTMLElement, items: StatusGarment[], emptyText: string) => {
+      container.replaceChildren();
+      if (!items.length) {
+        const empty = document.createElement('div');
+        empty.className = 'outfit-empty';
+        empty.textContent = emptyText;
+        container.appendChild(empty);
+        return;
+      }
+      for (const item of items) {
+        const card = document.createElement('div');
+        card.className = 'outfit-item';
+        const main = document.createElement('div');
+        main.className = 'outfit-item-main';
+        const name = document.createElement('div');
+        name.className = 'outfit-item-name';
+        name.textContent = item.name;
+        const badges = document.createElement('div');
+        badges.className = 'outfit-badges';
+        const badge = document.createElement('span');
+        badge.className = 'outfit-badge';
+        badge.textContent = item.slot;
+        badges.appendChild(badge);
+        main.append(name, badges);
+        const action = document.createElement('button');
+        action.type = 'button';
+        action.className = 'outfit-action';
+        action.textContent = item.worn ? 'Снять' : 'Надеть';
+        action.disabled = options.mutationDisabled;
+        action.addEventListener('click', event => {
+          event.stopPropagation();
+          options.onIntent({ type: 'outfit.wear', owner: owner.ref, itemKey: item.key, worn: !item.worn });
+        });
+        card.append(main, action);
+        for (const [textValue, className] of [[item.look, 'outfit-item-detail'], [item.state, 'outfit-item-detail outfit-item-state']]) {
+          if (!textValue) continue;
+          const detail = document.createElement('div');
+          detail.className = className;
+          detail.textContent = textValue;
+          card.appendChild(detail);
+        }
+        container.appendChild(card);
+      }
+    };
+    fill(wornList as HTMLElement, worn, garments.length ? 'Ничего не надето' : 'Одежда ещё не записана');
+    fill(wardrobeList as HTMLElement, stored, 'Снятой одежды нет');
+  };
+  draw();
+}
+
 function installVariablesTab(shadow: ShadowRoot, options: LegacyStatusViewOptions): void {
   const tab = shadow.getElementById('tab-variables');
   if (!tab) return;
@@ -613,7 +702,7 @@ export function renderLegacyStatusMenu(options: LegacyStatusViewOptions): HTMLEl
   const renderOwnerTabs = (): void => {
     renderFamiliarsTab(tabElement('familiars'), hooks);
     renderItemsTab(tabElement('items'), hooks);
-    renderWardrobeTab(tabElement('wardrobe'), hooks);
+    renderWardrobe(shadow, { ...options, selectedOwnerId: hooks.ownerId, onOwner: hooks.selectOwner });
     wireImages(shadow, options.state, options.onIntent, options.mutationDisabled, options.onUnsupported, () => { paintOverview(); renderOwnerTabs(); });
   };
 

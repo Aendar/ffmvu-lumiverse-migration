@@ -9,7 +9,7 @@ import { tkButton, tkCard, tkDesc, tkFitLines, tkHead, tkOwnerBar, type TabHooks
  * right, money in the owner bar. Clothes have their own tab.
  */
 export const ITEMS_CSS = `
-  .it-grid { grid-template-columns:minmax(0,1fr) minmax(0,1.45fr); grid-template-rows:auto minmax(0,1fr); }
+  .it-grid { grid-template-columns:505px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr); }
   .it-grid > .tk-owners { grid-column:1/-1; }
   .it-grid { align-items:start; }
   .it-grid > .tk-card { max-height:100%; }
@@ -24,12 +24,12 @@ export const ITEMS_CSS = `
   .it-zone:last-child { padding-bottom:0; }
   .it-gear { display:flex; flex-direction:column; gap:2px; min-width:0; padding:6px 0 4px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
   .it-gear:hover { background:rgba(0,229,255,.04); }
-  .it-gear-top { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:0 12px; overflow-wrap:anywhere; }
-  .it-gear-top b:first-child { flex:1 1 auto; min-width:0; max-width:100%; color:#f3fbff; font-size:16.5px; }
-  .it-bonus { color:#69f0ae; font-size:15px; }
+  .it-gear-top { display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:0 8px; overflow-wrap:anywhere; }
+  .it-gear-top b:first-child { flex:1 1 auto; min-width:0; max-width:100%; color:#f3fbff; font-size:16px; }
+  .it-bonus { color:#69f0ae; font-size:14.5px; }
   .it-gear-line { display:flex; align-items:center; gap:8px; min-width:0; }
-  .it-tags { flex:1; min-width:0; color:#9fc4d0; font-size:14.5px; overflow-wrap:anywhere; }
-  .it-looks { color:#9fc4d0; }
+  .it-tags { flex:1; min-width:0; overflow-wrap:anywhere; color:#9fc4d0; font-size:14px; }
+  .it-looks { color:#9fc4d0; font-size:14.5px; }
   .it-groups { columns:2; column-gap:24px; }
   .it-group { break-inside:avoid; margin-bottom:14px; }
   .it-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:8px; min-width:0; padding:6px 0 4px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
@@ -37,11 +37,11 @@ export const ITEMS_CSS = `
   .it-row:hover .tk-x { opacity:1; }
   .it-row-name { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 8px; min-width:0; overflow-wrap:anywhere; }
   .it-row-name b { min-width:0; color:#f3fbff; }
-  .it-qty { color:var(--text-secondary); font-weight:400; white-space:nowrap; }
+  .it-qty { color:var(--text-secondary); font-size:14px; font-weight:400; white-space:nowrap; }
   .it-row-name .tk-tag { white-space:normal; }
   .it-row-acts { display:flex; align-items:center; gap:6px; }
   .it-row .it-bonus { margin-right:6px; font-size:14.5px; }
-  .it-row-desc { color:#9fc4d0; font-size:15px; line-height:1.3; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; }
+  .it-row-desc { color:#9fc4d0; font-size:14.5px; display:-webkit-box; overflow-wrap:anywhere; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; }
   @container panel (max-width:950px) {
     .it-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
   }

@@ -203,12 +203,16 @@ export function setup(ctx) {
       --ffsm-pink:#ff7ac8;
       --ffsm-border:rgba(0,229,255,.28);
       color:var(--lumiverse-text);
+      /* 1276px is the width the tabs are laid out for: a wider chat does not
+         stretch them, a narrower one still takes the whole composer. */
       position:absolute;
       left:0;
       right:0;
       bottom:calc(100% + 6px);
       z-index:30;
       width:auto;
+      max-width:1276px;
+      margin:0 auto;
       box-sizing:border-box;
       padding:0;
       display:none;

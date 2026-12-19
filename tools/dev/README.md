@@ -37,7 +37,7 @@ bash /home/claude/scratch/deploy.sh                         # копирует d
 cd /home/claude/scratch && VW=1290 CLIP=ov.png node drive.mjs ./steps/s_ov4.mjs page.png   # Overview как у владельца
 ```
 
-- `VW=1290` + высота панели 690 дают окно StatusMenu 1232×690 — ровно как на экране владельца. `s_ov4.mjs` печатает размеры вкладки (`client` 1215×751 внутренних px) и `scrollH`: если `scrollH > client[1]`, что-то не влезло.
+- `VW=1290` + высота панели 690 дают окно StatusMenu 1232×690 — как на экране владельца раньше; сейчас у него 1276×877. `s_ov4.mjs` печатает размеры вкладки (`client` 1215×751 внутренних px) и `scrollH`: если `scrollH > client[1]`, что-то не влезло.
 - После `deploy.sh` всегда открывать скриншот и смотреть глазами.
 - Остальные `steps/*.mjs` — готовые сценарии прошлых проверок: `s_newtabs` (все кнопки Attributes, Items, Familiars, World, People на стейте с фамильярами: `SNAP`, по умолчанию `snap_full.json` из `make_snapshot.mjs`), `s_tab1` (снимок вкладки: `TAB=Items CHAT=<id>`), `s_user` (гардероб снять/надеть), `s_edit`/`s_ve*` (редактор переменных), `s_fork` (ветка чата), `s_recover` (сломать чат сообщением в обход расширения и восстановить), `s_import` (экспорт/импорт снапшота), `s_toast*`. Часть может устареть вместе с интерфейсом — читать перед запуском.
 

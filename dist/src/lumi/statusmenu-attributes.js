@@ -7,9 +7,9 @@ import { tkActive, tkButton, tkCard, tkDesc, tkEntry, tkFitLines, tkHead, tkReco
  * what acts on them on the right. Belongings live on the Items tab.
  */
 export const ATTRIBUTES_CSS = `
-  .at-grid { grid-template-columns:450px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
+  .at-grid { grid-template-columns:440px minmax(0,1fr); grid-template-rows:minmax(0,1fr); }
   .at-level { flex:none; flex-direction:row; align-items:center; flex-wrap:wrap; gap:4px 14px; padding:9px 12px; }
-  .at-level b { color:#f3fbff; font-size:19px; }
+  .at-level b { color:#f3fbff; font-size:18px; }
   .at-exp { flex:1 1 60px; height:9px; overflow:hidden; border-radius:5px; background:rgba(0,0,0,.5); }
   .at-exp div { width:0; height:100%; border-radius:5px; background:linear-gradient(90deg,#00b8d4,#00e5ff); transition:width .9s cubic-bezier(.22,.8,.3,1); }
   .at-core.at-free, .at-core.at-free b { color:#ffd700; }
@@ -18,26 +18,26 @@ export const ATTRIBUTES_CSS = `
   .at-tile-top { display:flex; align-items:center; gap:8px; }
   .at-tile-top span { flex:1; color:var(--text-secondary); font-size:14px; font-weight:700; letter-spacing:.06em; }
   .at-tile-top b { color:#f3fbff; font-size:22px; line-height:1.15; }
-  .at-tile small { color:#9fc4d0; font-size:14px; }
+  .at-tile small { color:#9fc4d0; font-size:13.5px; }
   .at-plus { width:22px; height:22px; padding:0; display:grid; place-items:center; border-color:rgba(255,215,0,.6); background:rgba(255,215,0,.12); color:#ffd700; font-size:17px; line-height:1; }
   .at-plus:hover { border-color:#ffd700; background:rgba(255,215,0,.28); color:#fff; }
   .at-combat { flex:1 1 0; min-height:0; display:flex; flex-direction:column; }
-  .at-row { flex:1 0 auto; min-height:44px; padding:2px 0; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:12px; border-top:1px dashed rgba(255,255,255,.12); }
+  .at-row { flex:1 0 auto; min-height:42px; display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; column-gap:12px; border-top:1px dashed rgba(255,255,255,.12); }
   .at-row:first-child { border-top:0; }
   .at-row-name b { color:#f3fbff; letter-spacing:.03em; }
   .at-row-name span { color:var(--text-secondary); }
-  .at-why { color:#9fc4d0; font-size:14px; line-height:1.25; }
+  .at-why { color:#9fc4d0; font-size:13.5px; line-height:1.25; }
   .at-why i { color:#e0f7fa; font-style:normal; }
   .at-total { color:#f3fbff; font-size:22px; font-weight:700; }
   .at-top { flex:0 1 auto; min-height:0; max-height:46%; display:flex; gap:8px; }
   .at-top > .ov-card { flex:1 1 0; }
   .at-top > .at-skills.at-many { flex-grow:2; }
-  .at-top .tk-scroll { flex:0 1 auto; }
   .at-two { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 20px; align-content:start; }
+  .at-two > .tk-entry:nth-child(2) { border-top:0; }
   .at-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:0 24px; }
   .at-columns .tk-entry { padding-bottom:9px; }
-  .at-two > .tk-entry:nth-child(-n+2) { border-top:0; }
-  .at-group { padding-top:4px; color:var(--text-secondary); overflow-wrap:anywhere; }
+  .at-columns:first-child > div > .tk-entry:first-child { border-top:0; }
+  .at-group { padding:2px 0 5px; color:var(--text-secondary); overflow-wrap:anywhere; }
   .at-group b { margin-right:10px; color:#f3fbff; font-size:17px; }
   @container panel (max-width:950px) {
     .at-grid { grid-template-columns:minmax(0,1fr); grid-template-rows:none; flex:none; }
@@ -135,10 +135,11 @@ function atList(title, className, entries, emptyText, hooks) {
     if (!entries.length)
         return tkCard(className, tkHead(title + ' · 0', emptyText));
     const list = ovEl('div', 'tk-scroll' + (entries.length > 2 && className.includes('at-skills') ? ' at-two' : ''));
+    list.style.flex = '0 1 auto';
     list.dataset.scrollKey = 'at:' + title;
     for (const entry of entries)
         list.appendChild(tkEntry(entry, hooks));
-    tkFitLines(list, [6, 5, 4, 3, 2, 1]);
+    tkFitLines(list, [5, 4, 3, 2]);
     return tkCard(className + (entries.length > 2 ? ' at-many' : ''), tkHead(title + ' · ' + entries.length), list);
 }
 /** Buffs whose keys start with the same word ("Отвар_…") read as one group. */

@@ -31,23 +31,22 @@ export const TABKIT_CSS = `
   .tk-card { display:flex; flex-direction:column; gap:8px; }
   .tk-grow { flex:1 1 0; min-height:0; }
   .tk-scroll { flex:1 1 0; min-height:0; overflow-y:auto; scrollbar-width:thin; scrollbar-color:rgba(0,229,255,.35) transparent; }
-  .tk-card > .ov-head { flex-wrap:wrap; gap:0 14px; font-size:15px; }
-  .tk-card > .ov-head .ov-head-note { font-size:14.5px; }
   .tk-none { color:#90a4ae; font-size:15px; }
   .tk-entry { position:relative; min-width:0; padding:6px 0 5px; border-top:1px dashed rgba(255,255,255,.12); cursor:pointer; }
-  .tk-card > .tk-scroll > .tk-entry:first-child, .tk-list > .tk-entry:first-child, .tk-fit-col > .tk-entry:first-child { border-top:0; }
+  .tk-card > .tk-scroll > .tk-entry:first-child, .tk-card > .tk-list > .tk-entry:first-child { border-top:0; }
   .tk-entry:hover { background:rgba(0,229,255,.04); }
   .tk-entry.tk-plain { cursor:default; }
   .tk-entry.tk-plain:hover { background:transparent; }
-  .tk-entry-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 10px; min-width:0; }
+  .tk-entry-top { display:flex; flex-wrap:wrap; align-items:baseline; gap:0 8px; min-width:0; }
   .tk-entry-name { flex:1 1 auto; min-width:0; max-width:100%; color:#f3fbff; font-weight:700; overflow-wrap:anywhere; }
-  .tk-entry-meta { flex:0 1 auto; max-width:100%; color:var(--text-secondary); font-size:14.5px; overflow-wrap:anywhere; }
+  .tk-entry-meta { flex:0 1 auto; max-width:100%; color:var(--text-secondary); font-size:14px; overflow-wrap:anywhere; }
   .tk-desc { color:#cfe8f0; font-size:15px; display:-webkit-box; -webkit-line-clamp:var(--tk-lines,99); -webkit-box-orient:vertical; overflow:hidden; overflow-wrap:anywhere; }
-  .tk-x { flex:none; align-self:center; padding:0 6px; border:1px solid rgba(255,100,100,.5); border-radius:4px; background:#3a1d2b; color:#ff6b6b; font:inherit; font-size:14px; line-height:17px; cursor:pointer; opacity:0; transition:opacity .15s; }
+  .tk-card > .ov-head { flex-wrap:wrap; gap:0 10px; }
+  .tk-x { flex:none; align-self:center; padding:0 6px; border:1px solid rgba(255,100,100,.5); border-radius:4px; background:#3a1d2b; color:#ff6b6b; font:inherit; font-size:14px; line-height:16px; cursor:pointer; opacity:0; transition:opacity .15s; }
   .tk-entry .tk-x { position:absolute; top:7px; right:0; }
   .tk-entry:hover .tk-x, .tk-x:focus-visible { opacity:1; }
   .tk-x:disabled { display:none; }
-  .tk-btn { flex:none; padding:2px 10px; border:1px solid rgba(0,229,255,.4); border-radius:5px; background:rgba(0,229,255,.08); color:#b3ecff; font:inherit; font-size:14.5px; line-height:1.4; white-space:nowrap; cursor:pointer; }
+  .tk-btn { flex:none; padding:2px 10px; border:1px solid rgba(0,229,255,.4); border-radius:5px; background:rgba(0,229,255,.08); color:#b3ecff; font:inherit; font-size:14px; line-height:1.4; white-space:nowrap; cursor:pointer; }
   .tk-btn:hover { border-color:var(--accent-primary); background:rgba(0,229,255,.2); color:#f3fbff; }
   .tk-btn:disabled { opacity:.4; cursor:not-allowed; }
   .tk-owners { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:6px 16px; min-width:0; padding:7px 12px; }
@@ -56,7 +55,7 @@ export const TABKIT_CSS = `
   .tk-owner:hover { border-color:var(--accent-primary); }
   .tk-owner.active { border-color:var(--accent-primary); background:rgba(0,229,255,.22); color:#f3fbff; font-weight:700; cursor:default; }
   .tk-owner.away { color:#9fb8c2; }
-  .tk-tag { flex:none; padding:0 6px; border:1px solid var(--border-color); border-radius:4px; color:var(--text-secondary); font-size:14px; white-space:nowrap; }
+  .tk-tag { flex:none; padding:0 6px; border:1px solid var(--border-color); border-radius:4px; color:var(--text-secondary); font-size:13.5px; white-space:nowrap; }
   .tk-tag.tk-warn { border-color:rgba(255,213,79,.6); color:#ffe082; }
   .tk-mono { font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
 `;
@@ -173,14 +172,16 @@ export function tkOwnerBar(hooks: TabHooks, right?: HTMLElement): HTMLElement {
 
 /**
  * Show as many lines of every description as fit without scrolling: full text
- * first, then shorter. A `.tk-fit-col` column with room left then gets more.
+ * first, then shorter. A `.tk-fit-col` column with room left then gets more,
+ * and the last free lines go to single texts, from the top down.
  * Re-runs when the tab opens or the panel is resized.
  */
 export function tkFitLines(container: HTMLElement, steps: readonly number[]): void {
   const fit = () => {
     if (!container.clientHeight) return;
     const columns = Array.from(container.querySelectorAll<HTMLElement>('.tk-fit-col'));
-    for (const column of columns) column.style.removeProperty('--tk-lines');
+    const texts = Array.from(container.querySelectorAll<HTMLElement>('.tk-desc,.it-row-desc'));
+    for (const item of [...columns, ...texts]) item.style.removeProperty('--tk-lines');
     const fits = (): boolean => container.scrollHeight <= container.clientHeight + 1;
     const common = steps.find(lines => { container.style.setProperty('--tk-lines', String(lines)); return fits(); });
     if (common === undefined) return;
@@ -190,6 +191,12 @@ export function tkFitLines(container: HTMLElement, steps: readonly number[]): vo
         column.style.setProperty('--tk-lines', String(lines));
         if (fits()) break;
       }
+    }
+    for (const text of texts) {
+      if (text.scrollHeight <= text.clientHeight + 1) continue;
+      const shown = Math.round(text.clientHeight / parseFloat(getComputedStyle(text).lineHeight)) || 1;
+      const grown = [99, shown + 4, shown + 3, shown + 2, shown + 1].some(lines => { text.style.setProperty('--tk-lines', String(lines)); return fits(); });
+      if (!grown) text.style.removeProperty('--tk-lines');
     }
   };
   if (typeof ResizeObserver === 'function') new ResizeObserver(fit).observe(container);

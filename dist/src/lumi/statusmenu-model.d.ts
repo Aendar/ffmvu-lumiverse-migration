@@ -56,5 +56,5 @@ export interface StatusGarment {
     state: string;
     worn: boolean;
 }
-/** Garments of one actor from head to feet, each place from the outside in. */
+/** Garments of one actor, dressed from the outside in and from the head down. */
 export declare function statusGarments(outfit: unknown): StatusGarment[];

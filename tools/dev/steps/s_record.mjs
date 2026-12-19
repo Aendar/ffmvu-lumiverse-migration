@@ -7,7 +7,7 @@ export default async (p) => {
   const tag = BASE.slice(-4);
   p.on('dialog', d => d.accept());
   p.on('pageerror', e => console.log('PAGEERR', e.message));
-  await p.setViewportSize({ width: 1600, height: 1103 });
+  await p.setViewportSize({ width: 2048, height: 1103 });
   await p.goto(BASE + '/', { waitUntil: 'networkidle' });
   await p.evaluate(() => localStorage.setItem('ffmvu.statusmenu.panelHeight.v1', '877'));
   const chatId = await p.evaluate(async id => (await fetch('/api/v1/chats', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ character_id: id }) }).then(r => r.json())).id, charId);
@@ -26,6 +26,8 @@ export default async (p) => {
   const shot = async name => p.screenshot({ path: `rec_${tag}_${name}.png`, clip: await p.locator('.ffsm-app').boundingBox() });
   const ok = (what, value) => console.log(value ? 'ok  ' : 'FAIL', what);
 
+  const size = await p.locator('.ffsm-app').boundingBox();
+  ok('the panel is 1276 wide and stands over the composer', size.width === 1276);
   await tab('Overview'); await shot('overview');
   await tab('Familiars'); ok('attributes under short names are shown', /STR 8 AGI 15 CON 9 INT 15 WIS 18/.test(await text())); await shot('familiars');
   ok('a portrait given as a link is shown', await active().locator('.fm-portrait img').evaluate(e => e.offsetWidth > 100 && e.naturalWidth > 0));
@@ -35,9 +37,9 @@ export default async (p) => {
   await p.locator('.dt-when input').first().fill('12:30'); await p.locator('#detail-body textarea').last().fill('Груз нашёлся у старого брода.');
   await p.getByRole('button', { name: 'Сохранить' }).click(); await p.waitForTimeout(1600);
   ok('the event is saved', /12:30/.test(await text()) && /у старого брода/.test(await text()));
-  await tab('Wardrobe'); const worn = /НАДЕТО · (\d+)/.exec(await text())[1];
+  const worn = async () => Number(await active().locator('#outfit-worn-count').innerText());
+  await tab('Wardrobe'); const before = await worn();
   await active().getByRole('button', { name: 'Снять' }).first().click(); await p.waitForTimeout(1600);
-  ok('taken off', /НАДЕТО · (\d+)/.exec(await text())[1] === String(worn - 1)); await shot('wardrobe');
-  await active().locator('.wr-item').first().click(); await p.waitForTimeout(300); await shot('garment'); await p.locator('#detail-close-btn').click();
+  ok('taken off', await worn() === before - 1); await shot('wardrobe');
   await tab('Attributes'); await shot('attributes'); await tab('Items'); await shot('items'); await tab('Variables'); await shot('variables');
 };
