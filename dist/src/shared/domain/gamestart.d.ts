@@ -8,6 +8,8 @@ export interface GameStartStats {
 }
 export interface GameStartPayload {
     date: string;
+    /** Weekday of the start date, an index into the calendar's weekdays (0 = понедельник). */
+    weekday?: number;
     time: string;
     weather: string;
     location: string;

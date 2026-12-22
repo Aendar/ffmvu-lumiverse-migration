@@ -3,7 +3,7 @@ import { normalizeState } from '../../src/shared/state-normalize.js';
 import { validateState } from '../../src/shared/state-validate.js';
 import { applyJsonPatch, assertModelOperationPolicy, canonicalizeIncomingModelOperation, canonicalizeTupleOperation } from '../../src/shared/json-patch.js';
 import { pointerParts } from '../../src/shared/json-pointer.js';
-import { buildPromptView } from '../../src/shared/projection.js';
+import { buildPromptView, buildPromptViewV180 } from '../../src/shared/projection.js';
 import { createProjectionRegistry } from '../../src/shared/projection-registry.js';
 import { createReducerRegistry } from '../../src/shared/reducer-registry.js';
 import { canonicalStringify, sha256Hex } from '../../src/shared/hashing.js';
@@ -50,7 +50,7 @@ const normalized = normalizeState({
 });
 equal(normalized.Mainchar.Outfit, { Cloak_2: { Name: 'Cloak (black)', Slot: 'Outerwear', Look: '', Worn: false } }, 'old outfit buckets become one flat record without tombstones');
 equal(normalized.Narrative.NextNpcId, 5, 'NextNpcId advanced after highest stable NPC id');
-equal(normalized.Narrative.Scene.PresentNPCs, ['npc_0004'], 'scene alias canonicalized');
+equal(normalized.Narrative.Scene.Focus, { npc_0004: '' }, 'scene alias canonicalized into a Focus line (1.9)');
 const rel = normalized.Narrative.Relationships.user_npc_0004;
 equal([rel.A, rel.B, rel.Bond, rel.Sparks, rel.Grudge], ['player', 'npc_0004', 100, 0, 100], 'relationship inferred/canonicalized/clamped');
 const tupleOp = canonicalizeTupleOperation(base, { op: 'replace', path: '/Mainchar/Strength', value: 12 });
@@ -81,7 +81,8 @@ throws(() => assertModelOperationPolicy([{ op: 'move', from: '/a', path: '/b' }]
 const auditState = createDefaultState();
 auditState.Narrative.Turn = 8;
 auditState.Narrative.Scene.Changed = true;
-const prepared = buildPromptView(auditState, { consumeAudit: true });
+// The scene-change cache is frozen 1.8 behavior; 1.9 has no such cache.
+const prepared = buildPromptViewV180(auditState, { consumeAudit: true });
 const viewNarrative = prepared.view.Narrative;
 const viewScene = viewNarrative.Scene;
 equal(viewScene.Changed, true, 'projection sees pre-consumption Scene.Changed');
@@ -91,12 +92,15 @@ const projectionRegistry = createProjectionRegistry();
 assert(Boolean(projectionRegistry.get('FFMVU-1.5.8')), 'legacy projection registered by explicit version');
 assert(Boolean(projectionRegistry.get('FFMVU-1.6.0')), 'frozen v1.6 projection registered by explicit version');
 assert(Boolean(projectionRegistry.get('FFMVU-1.7.0')), 'frozen v1.7 projection registered by explicit version');
-assert(Boolean(projectionRegistry.get('FFMVU-1.8.0')), 'current projection registered by explicit version');
+assert(Boolean(projectionRegistry.get('FFMVU-1.8.0')), 'frozen v1.8 projection registered by explicit version');
+assert(Boolean(projectionRegistry.get('FFMVU-1.9.0')), 'current projection registered by explicit version');
+equal(buildPromptView(auditState).view.Narrative.Scene.Changed, undefined, '1.9 projection carries no scene-change cache');
 const reducerRegistry = createReducerRegistry();
 assert(Boolean(reducerRegistry.get('FFMVU-1.5.8')), 'legacy reducer registered by explicit version');
 assert(Boolean(reducerRegistry.get('FFMVU-1.6.0')), 'frozen v1.6 reducer registered by explicit version');
 assert(Boolean(reducerRegistry.get('FFMVU-1.7.0')), 'frozen v1.7 reducer registered by explicit version');
-assert(Boolean(reducerRegistry.get('FFMVU-1.8.0')), 'current reducer registered by explicit version');
+assert(Boolean(reducerRegistry.get('FFMVU-1.8.0')), 'frozen v1.8 reducer registered by explicit version');
+assert(Boolean(reducerRegistry.get('FFMVU-1.9.0')), 'current reducer registered by explicit version');
 assert(normalizeClock('6:07') === '06:07', 'clock normalizes H:MM');
 const started = applyGameStartPayload(createDefaultState(), {
     date: 'Day 2', time: '6:07', weather: 'Rain', location: 'Gate', name: 'Player', age: '20', gender: 'M', race: 'Human',

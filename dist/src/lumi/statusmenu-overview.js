@@ -408,10 +408,41 @@ function ovKit(state) {
     card.append(condLine, wornBox);
     return card;
 }
-function ovSceneNpcs(state) {
+/** Who is here: since 1.9 the NPC keys of Scene.Focus (before it, Scene.PresentNPCs). */
+function ovPresentIds(state) {
     const scene = asRecord(asRecord(state.Narrative).Scene);
+    if (Array.isArray(scene.PresentNPCs))
+        return scene.PresentNPCs.map(String);
     const npcs = asRecord(asRecord(state.Narrative).NPCs);
-    const ids = Array.isArray(scene.PresentNPCs) ? scene.PresentNPCs : [];
+    return Object.keys(asRecord(scene.Focus)).filter(key => isRecord(npcs[key]));
+}
+/** Scene.Focus as one line: "Остап: за стойкой; Эйлис: у двери". */
+function ovFocusText(state) {
+    const scene = asRecord(asRecord(state.Narrative).Scene);
+    if (!isRecord(scene.Focus))
+        return statusText(scene.Focus, '').trim();
+    const npcs = asRecord(asRecord(state.Narrative).NPCs);
+    const familiar = asRecord(state.Familiar);
+    const nameOf = (key) => {
+        if (key === 'сцена')
+            return '';
+        if (key === 'player')
+            return statusText(asRecord(state.Mainchar).Name, 'Герой');
+        if (isRecord(familiar[key]))
+            return familiarDisplayName(familiar[key], key);
+        if (isRecord(npcs[key]))
+            return statusText(npcs[key].DisplayName ?? npcs[key].Name, key);
+        return key;
+    };
+    return Object.entries(scene.Focus)
+        .map(([key, phrase]) => [nameOf(key), statusText(phrase, '').trim()])
+        .filter(([, phrase]) => phrase)
+        .map(([name, phrase]) => name ? name + ': ' + phrase : phrase)
+        .join('; ');
+}
+function ovSceneNpcs(state) {
+    const npcs = asRecord(asRecord(state.Narrative).NPCs);
+    const ids = ovPresentIds(state);
     return ids.map(id => {
         const npc = asRecord(npcs[String(id)]);
         return {
@@ -426,10 +457,9 @@ function ovShortRole(role) {
 }
 function ovScene(state, npcs, withChips) {
     const card = ovEl('section', 'ov-card ov-scene');
-    const scene = asRecord(asRecord(state.Narrative).Scene);
     const focusLine = ovEl('div', 'ov-line');
     focusLine.appendChild(ovEl('span', 'ov-cap', 'Сцена'));
-    const focusText = statusText(scene.Focus, '').trim();
+    const focusText = ovFocusText(state);
     focusLine.appendChild(ovEl('span', 'ov-focus', focusText || '—'));
     card.appendChild(focusLine);
     if (withChips) {

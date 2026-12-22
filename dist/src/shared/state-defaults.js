@@ -1,5 +1,6 @@
 import { STATE_SCHEMA_VERSION, V160_REDUCER_VERSION } from './state-schema.js';
 import { clone } from './domain/value-utils.js';
+import { DEFAULT_MONTHS, DEFAULT_WEEKDAYS } from './domain/calendar.js';
 export const LEGACY_DEFAULT_STATE = {
     World_Calc: { Factions: {}, Locations: {}, Ruins: {}, Events: {} },
     World: {
@@ -62,6 +63,14 @@ function createCurrentDefault() {
         LastPhysAt: { Date: String(world.Date[0] ?? ''), Time: String(world.Time[0] ?? '') },
     };
     mainchar.Outfit = {};
+    // 1.9: one fact, one place (domain/schema19.ts).
+    delete mainchar.Talents;
+    delete mainchar.Ailments;
+    const narrative = state.Narrative;
+    delete narrative.WorldSim;
+    narrative.Scene = { Focus: {} };
+    delete state.World_Calc.Ruins;
+    world.Calendar = { Era: 'год', Months: DEFAULT_MONTHS.map(month => ({ ...month })), Weekdays: [...DEFAULT_WEEKDAYS] };
     state.MVUStatMenu_DB_Ver = STATE_SCHEMA_VERSION;
     return state;
 }

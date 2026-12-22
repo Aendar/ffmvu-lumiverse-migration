@@ -232,7 +232,8 @@ export function assertModelPatchAuthorization(
       const expected = authorization.nextNpcId + i;
       if (numeric[i].n !== expected) deny('new NPC id must allocate contiguously from NextNpcId; expected npc_' + String(expected).padStart(4, '0') + ', got ' + numeric[i].id);
     }
-    if (nextNpcOps.length !== 1 || !('value' in nextNpcOps[0]) || Number(nextNpcOps[0].value) !== authorization.nextNpcId + numeric.length) {
+    // Since 1.9 the system advances NextNpcId itself; a model that still writes it must write it right.
+    if (nextNpcOps.length > 1 || (nextNpcOps.length === 1 && (!('value' in nextNpcOps[0]) || Number(nextNpcOps[0].value) !== authorization.nextNpcId + numeric.length))) {
       deny('new NPC creation must advance Narrative.NextNpcId atomically');
     }
   } else if (nextNpcOps.length) {

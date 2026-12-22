@@ -1,5 +1,6 @@
 import type { FFMVUState, MutableRecord, PromptView } from './state-schema.js';
-import { normalizeState, normalizeStateV158, normalizeStateV160, normalizeStateV170 } from './state-normalize.js';
+import { normalizeState, normalizeStateV158, normalizeStateV160, normalizeStateV170, normalizeStateV180 } from './state-normalize.js';
+import { dayNumber, normalizeCalendar, parseClock, parseDate } from './domain/calendar.js';
 import { asArray, asRecord, clone, isRecord, lower, text, tupleValue } from './domain/value-utils.js';
 
 function recordTurn(record: unknown): number {
@@ -196,9 +197,88 @@ export function buildPromptViewV170(input: unknown, options: BuildPromptViewOpti
   return buildUnfilteredPromptView(normalizeStateV170(input), options);
 }
 
-/** Current 1.8 projection: the 1.7 view over the flat outfits. */
-export function buildPromptView(input: unknown, options: BuildPromptViewOptions = {}): PreparedProjection {
-  return buildUnfilteredPromptView(normalizeState(input), options);
+/** Frozen 1.8 projection: the 1.7 view over the flat outfits. */
+export function buildPromptViewV180(input: unknown, options: BuildPromptViewOptions = {}): PreparedProjection {
+  return buildUnfilteredPromptView(normalizeStateV180(input), options);
+}
+
+/** An actor's labeled tuples [value, "Label"] as their values: the labels are for the panel. */
+function plainValues(actor: MutableRecord): MutableRecord {
+  return Object.fromEntries(Object.entries(actor).map(([key, value]) => [key, Array.isArray(value) && value.length === 2 && typeof value[1] === 'string' && !isRecord(value[0]) && !Array.isArray(value[0]) && key !== 'Aliases' && key !== 'Knowledge' ? value[0] : value]));
+}
+
+function hasContent(value: unknown): boolean {
+  if (Array.isArray(value)) return value.some(hasContent);
+  if (isRecord(value)) return Object.values(value).some(hasContent);
+  return value !== undefined && value !== null && value !== '';
+}
+
+/** Marks records whose DueAt has come, so the model does not have to compare dates. */
+function markDue(collection: unknown, state: FFMVUState): void {
+  const calendar = normalizeCalendar(asRecord(state.World).Calendar);
+  const time = parseClock(tupleValue(state.World.Time));
+  if (!calendar.Today || time === null) return;
+  const now = dayNumber(calendar, calendar.Today) * 1440 + time;
+  for (const raw of Object.values(asRecord(collection))) {
+    if (!isRecord(raw)) continue;
+    const due = raw.DueAt;
+    const dueDate = isRecord(due) ? text(due.Date) : text(due);
+    const dueTime = isRecord(due) ? parseClock(due.Time) ?? 0 : parseClock(due) ?? 0;
+    const date = dueDate ? parseDate(calendar, dueDate, calendar.Today) : null;
+    if (date && dayNumber(calendar, date) * 1440 + dueTime <= now) raw.Due = true;
+  }
+}
+
+function actorView(raw: unknown): MutableRecord {
+  const actor = clone(asRecord(raw));
+  delete actor.Image;
+  delete actor.Is_present;
+  const physiology = asRecord(actor.Physiology);
+  delete physiology.LastPhysAt;
+  for (const need of ['Hunger', 'Thirst', 'Bladder']) {
+    if (typeof physiology[need] === 'number') physiology[need] = Math.round(Number(physiology[need]) * 10) / 10;
+  }
+  if (isRecord(physiology.Reproductive) && typeof physiology.Reproductive.SemenMl === 'number') {
+    physiology.Reproductive.SemenMl = Math.round(Number(physiology.Reproductive.SemenMl));
+  }
+  if (!['pending'].includes(lower(tupleValue(actor.Starting_weapon_status)))) {
+    delete actor.Starting_weapon_request;
+    delete actor.Starting_weapon_status;
+  }
+  if (!hasContent(actor.Real_estate)) delete actor.Real_estate;
+  for (const key of ['Buffs', 'Quests', 'Skills', 'Inventory', 'Equipment']) if (isRecord(actor[key]) && !Object.keys(actor[key] as MutableRecord).length) delete actor[key];
+  return plainValues(actor);
+}
+
+/**
+ * Current 1.9 projection: what the model needs to write the next turn, and
+ * nothing the system keeps for itself. Filtering stays disabled: every
+ * persistent record is delivered, without archives, versions or counters.
+ */
+export function buildPromptView(input: unknown, _options: BuildPromptViewOptions = {}): PreparedProjection {
+  const state = normalizeState(input);
+  const world = state.World as unknown as MutableRecord;
+  const narrative = state.Narrative;
+  const scene: MutableRecord = { Focus: clone(narrative.Scene.Focus) };
+  if (narrative.Scene.HPH !== undefined) scene.HPH = clone(narrative.Scene.HPH);
+  const mainchar = actorView(state.Mainchar);
+  markDue(mainchar.Quests, state);
+  const notes = clone(asRecord(narrative.GM_Notes.Active));
+  markDue(notes, state);
+  const view: PromptView = {
+    World: { Date: tupleValue(world.Date), Time: tupleValue(world.Time), Location: tupleValue(world.Location), Weather: tupleValue(world.Weather) },
+    World_Calc: { Factions: clone(state.World_Calc.Factions), Locations: clone(state.World_Calc.Locations), Events: clone(state.World_Calc.Events) },
+    Mainchar: mainchar,
+    Familiar: Object.fromEntries(Object.entries(asRecord(state.Familiar)).map(([id, member]) => [id, actorView(member)])),
+    Narrative: {
+      NextNpcId: narrative.NextNpcId,
+      Scene: scene,
+      NPCs: clone(narrative.NPCs),
+      Relationships: clone(narrative.Relationships),
+      GM_Notes: { Active: notes },
+    },
+  };
+  return { state, view };
 }
 
 /** Filtering is temporarily disabled so MODEL_STATE receives every persistent record. */

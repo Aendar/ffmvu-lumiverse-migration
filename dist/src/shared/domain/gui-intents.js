@@ -224,6 +224,16 @@ function imageSet(state, intent) {
 function familiarFlagSet(state, intent) {
     const familiar = ownerRecord(state, { kind: 'familiar', id: intent.familiarId });
     setScalarPreservingTuple(familiar, intent.field, intent.value);
+    // 1.9: being here means having a line in Scene.Focus.
+    if (intent.field === 'Is_present') {
+        const scene = state.Narrative.Scene;
+        const focus = isRecord(scene.Focus) ? scene.Focus : {};
+        if (intent.value && !(intent.familiarId in focus))
+            focus[intent.familiarId] = '';
+        if (!intent.value)
+            delete focus[intent.familiarId];
+        scene.Focus = focus;
+    }
 }
 function wearOutfit(state, intent) {
     const item = asRecord(ownerRecord(state, intent.owner).Outfit)[intent.itemKey];
@@ -261,8 +271,13 @@ function deleteMaincharEditableEntry(state, collectionKey, itemKey) {
     }
     delete collection[itemKey];
 }
+function talentCollection(state, key) {
+    const talents = state.Mainchar.Talents;
+    return isRecord(talents) && Object.prototype.hasOwnProperty.call(talents, key) ? 'Talents' : 'Skills';
+}
 function worldCalcCollection(state, section) {
-    const collection = asRecord(state.World_Calc[section]);
+    // 1.9: a ruin is a location with Ruin: true.
+    const collection = asRecord(state.World_Calc[section === 'Ruins' ? 'Locations' : section]);
     if (!isRecord(collection))
         throw new Error('GUI_WORLDCALC_COLLECTION_NOT_FOUND: ' + section);
     return collection;
@@ -424,10 +439,11 @@ export function applyGuiIntent(input, intent) {
         updateMaincharEditableEntry(state, 'Skills', intent.skillKey, intent.fields);
     else if (intent.type === 'skill.delete')
         deleteMaincharEditableEntry(state, 'Skills', intent.skillKey);
+    // 1.9: talents are skills with Passive: true; a chat still on an older schema keeps its Talents.
     else if (intent.type === 'talent.update')
-        updateMaincharEditableEntry(state, 'Talents', intent.talentKey, intent.fields);
+        updateMaincharEditableEntry(state, talentCollection(state, intent.talentKey), intent.talentKey, intent.fields);
     else if (intent.type === 'talent.delete')
-        deleteMaincharEditableEntry(state, 'Talents', intent.talentKey);
+        deleteMaincharEditableEntry(state, talentCollection(state, intent.talentKey), intent.talentKey);
     else if (intent.type === 'worldcalc.update')
         worldCalcUpdate(state, intent);
     else if (intent.type === 'worldcalc.delete')

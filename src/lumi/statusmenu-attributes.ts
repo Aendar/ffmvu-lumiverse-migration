@@ -1,4 +1,5 @@
 import { CORE_POINT_ATTRIBUTES, derivedStats, equipmentDerivedBonus, type CorePointAttribute, type DerivedStat } from '../shared/domain/equipment-rules.js';
+import { effectStatBonus } from '../shared/domain/effects.js';
 import type { MutableRecord } from '../shared/state-schema.js';
 import { statusText } from './statusmenu-model.js';
 import { ovAnimateFills, ovEl, ovFillAttrs, ovNum, ovPct, ovShown } from './statusmenu-overview.js';
@@ -96,6 +97,7 @@ function atCombat(main: MutableRecord): HTMLElement {
   const level = n('Level'), str = n('Strength'), agi = n('Agility'), con = n('Constitution'), int = n('Intelligence'), wis = n('Wisdom');
   const rules = derivedStats(main);
   const worn = equipmentDerivedBonus(main);
+  const effects = effectStatBonus(main);
   const rows: Array<{ stat: DerivedStat; label: string; word: string; parts: Array<[number, string]>; third?: boolean; gear?: string }> = [
     { stat: 'Hp_max', label: 'HP', word: 'здоровье', parts: [[20, 'база'], [con * 3, 'CON×3'], [level * 6, 'LVL×6']] },
     { stat: 'Mp_max', label: 'MP', word: 'мана', parts: [[50, 'база'], [int * 4, 'INT×4'], [wis * 2, 'WIS×2'], [level * 5, 'LVL×5']], third: true },
@@ -117,8 +119,9 @@ function atCombat(main: MutableRecord): HTMLElement {
     for (const [value, name] of row.parts) add(value, name);
     if (row.third) { why.prepend('('); why.append(') ÷ 3'); }
     if (worn[row.stat]) add(worn[row.stat], row.gear ?? 'вещи');
-    // Anything the formula does not know about: a buff, or a hand edit.
-    const rest = stored === null ? 0 : stored - rules[row.stat];
+    if (effects[row.stat]) add(effects[row.stat], 'эффекты');
+    // Anything the formula does not know about: a bonus written by hand.
+    const rest = stored === null ? 0 : stored - rules[row.stat] - effects[row.stat];
     if (rest) add(rest, 'ещё');
     const name = ovEl('div', 'at-row-name');
     name.append(ovEl('b', '', row.label), ovEl('span', '', ' ' + row.word));
@@ -203,12 +206,16 @@ export function renderAttributesTab(tab: HTMLElement, hooks: TabHooks): void {
   const left = ovEl('div', 'ov-col');
   left.append(atLevel(main), atAttributes(main, hooks), atCombat(main));
 
-  const skills = tkRecords(main.Skills).map(([key, item]): TkEntry => {
+  // 1.9: talents are skills with Passive: true; they keep their own list.
+  const skills = tkRecords(main.Skills).filter(([, item]) => item.Passive !== true).map(([key, item]): TkEntry => {
     const tier = statusText(item.Tier, '').trim();
     const cost = statusText(item.Cost, '').trim();
     return { name: tkTitle(key, item), desc: tkDesc(item), meta: [tier && (/^\d+$/.test(tier) ? 'Tier ' + tier : tier), /^[—–-]*$/.test(cost) ? '' : cost].filter(Boolean).join(' · '), value: item, path: ['Mainchar', 'Skills', key] };
   });
-  const talents = tkRecords(main.Talents).map(([key, item]): TkEntry => ({ name: tkTitle(key, item), desc: tkDesc(item), value: item, path: ['Mainchar', 'Talents', key] }));
+  const talents = [
+    ...tkRecords(main.Skills).filter(([, item]) => item.Passive === true).map(([key, item]): TkEntry => ({ name: tkTitle(key, item), desc: tkDesc(item), value: item, path: ['Mainchar', 'Skills', key] })),
+    ...tkRecords(main.Talents).map(([key, item]): TkEntry => ({ name: tkTitle(key, item), desc: tkDesc(item), value: item, path: ['Mainchar', 'Talents', key] })),
+  ];
   const top = ovEl('div', 'at-top');
   top.append(atList('Навыки', 'at-skills', skills, 'навыков пока нет', hooks), atList('Таланты', '', talents, 'талантов пока нет', hooks));
   const right = ovEl('div', 'ov-col');

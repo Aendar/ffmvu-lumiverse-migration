@@ -203,14 +203,48 @@ export function validateStateV170(state: unknown): string[] {
   return [...new Set(errors)];
 }
 
-/** Current 1.8 validation. Normalization removes retired state before validation. */
-export function validateState(state: unknown): string[] {
+/** Frozen 1.8 validation, retained exactly for historic replay. */
+export function validateStateV180(state: unknown): string[] {
   const errors = validateStateV170(state);
   if (!isRecord(state)) return errors;
   validateOutfit(asRecord(state.Mainchar).Outfit, 'Mainchar.Outfit', errors);
   for (const [id, raw] of Object.entries(asRecord(state.Familiar))) {
     if (isRecord(raw)) validateOutfit(raw.Outfit, 'Familiar.' + id + '.Outfit', errors);
   }
+  return [...new Set(errors)];
+}
+
+const RETIRED_V190: Array<[string[], string]> = [
+  [['Narrative', 'WorldSim'], 'processes live in GM_Notes.Active'],
+  [['World_Calc', 'Ruins'], 'ruins are locations with Ruin: true'],
+  [['Mainchar', 'Talents'], 'talents are skills with Passive: true'],
+  [['Mainchar', 'Ailments'], 'ailments are conditions'],
+];
+
+/** Current 1.9 validation. Normalization folds retired state before validation. */
+export function validateState(state: unknown): string[] {
+  const errors = validateStateV180(state);
+  if (!isRecord(state)) return errors;
+  for (const [path, owner] of RETIRED_V190) {
+    let value: unknown = state;
+    for (const part of path) value = asRecord(value)[part];
+    if (value !== undefined) errors.push(path.join('.') + ' is retired: ' + owner);
+  }
+  const scene = asRecord(asRecord(state.Narrative).Scene);
+  if (!isRecord(scene.Focus)) errors.push('Narrative.Scene.Focus must be a record of who is here');
+  else for (const [key, value] of Object.entries(scene.Focus)) if (typeof value !== 'string') errors.push('Narrative.Scene.Focus.' + key + ' must be text');
+  for (const field of ['LastBeat', 'OpenLoops', 'PresentNPCs', 'LocationKey', 'RelevantWorldKeys']) {
+    if (scene[field] !== undefined) errors.push('Narrative.Scene.' + field + ' is retired');
+  }
+  for (const [id, raw] of Object.entries(asRecord(state.Familiar))) {
+    if (!isRecord(raw)) continue;
+    for (const field of ['Talents', 'Ailments', 'Affection']) if (raw[field] !== undefined) errors.push('Familiar.' + id + '.' + field + ' is retired');
+  }
+  for (const [id, raw] of Object.entries(asRecord(asRecord(state.Narrative).Relationships))) {
+    if (isRecord(raw) && raw.LastShift !== undefined) errors.push('Narrative.Relationships.' + id + '.LastShift is retired');
+  }
+  const calendar = asRecord(asRecord(state.World).Calendar);
+  if (!asArray(calendar.Months).length || !asArray(calendar.Weekdays).length) errors.push('World.Calendar needs months and weekdays');
   return [...new Set(errors)];
 }
 

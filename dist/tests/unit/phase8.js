@@ -69,6 +69,8 @@ async function main() {
         Is_present: true,
         Is_in_battle_team: false,
     };
+    // 1.9: presence is a line in Scene.Focus; Is_present mirrors it.
+    controls.Narrative.Scene.Focus = { evelyn: 'у двери' };
     const playerImage = applyGuiIntent(controls, {
         type: 'image.set',
         target: { kind: 'player-avatar' },
@@ -314,7 +316,8 @@ async function main() {
     const worldLists = createDefaultState();
     worldLists.World_Calc.Factions = { guild: { Desc: 'Old faction', Influence: 2, name: 'hidden-name' } };
     worldLists.World_Calc.Locations = { harbor: { Desc: 'Old harbor', Danger: 1 } };
-    worldLists.World_Calc.Ruins = { tower: { Desc: 'Old tower', Explored: false } };
+    // 1.9: a ruin is a location with Ruin: true; the panel's Ruins section edits it there.
+    worldLists.World_Calc.Locations.tower = { Desc: 'Old tower', Explored: false, Ruin: true };
     worldLists.World_Calc.Events = { storm: { Desc: 'Old storm', Active: true, template: 'hidden-template' } };
     const editedFaction = applyGuiIntent(worldLists, {
         type: 'worldcalc.update',
@@ -339,7 +342,7 @@ async function main() {
         itemKey: 'tower',
         fields: { Desc: 'Mapped tower', Explored: true },
     });
-    assert(editedRuin.World_Calc.Ruins.tower.Explored === true, 'World_Calc Ruins edit preserves boolean field types');
+    assert(editedRuin.World_Calc.Locations.tower.Explored === true, 'World_Calc Ruins edit preserves boolean field types');
     const editedEvent = applyGuiIntent(worldLists, {
         type: 'worldcalc.update',
         section: 'Events',
@@ -354,7 +357,7 @@ async function main() {
     const deletedEvent = applyGuiIntent(editedEvent, { type: 'worldcalc.delete', section: 'Events', itemKey: 'storm' });
     assert(!deletedFaction.World_Calc.Factions.guild
         && !deletedLocation.World_Calc.Locations.harbor
-        && !deletedRuin.World_Calc.Ruins.tower
+        && !deletedRuin.World_Calc.Locations.tower
         && !deletedEvent.World_Calc.Events.storm, 'selected World_Calc delete intents remove only exact section entries');
     let protectedWorldFieldRejected = false;
     try {
@@ -523,6 +526,7 @@ async function main() {
         requestId: 'gui-familiar-present',
     });
     assert(controlCommit.state.Familiar.evelyn.Is_present === false, 'StateService commits Familiar toggle through validated GUI path');
+    assert(!('evelyn' in controlCommit.state.Narrative.Scene.Focus), 'turning presence off removes the familiar from Scene.Focus (1.9)');
     const controlArtifact = await new EventStore(storage).readCommit(controlScope, controlCommit.nodeId);
     assert(controlArtifact.kind === 'gui' && controlArtifact.note === 'gui-intent:familiar.flag.set', 'Familiar toggle remains an ordinary typed gui commit');
     const variableScope = { userId: 'u', chatId: 'variables-gui' };

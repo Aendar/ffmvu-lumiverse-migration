@@ -73,9 +73,10 @@ async function main() {
   const automaticNode = await service.store.readNode(automaticScope, automatic.nodeId);
   assert(
     automaticNode.type === 'commit' && automaticNode.value.kind === 'migration'
-      && automaticNode.value.note === 'automatic-schema-upgrade-v1.8'
-      && automaticNode.value.reducerVersion === 'FFMVU-1.8.0'
-      && automatic.state.MVUStatMenu_DB_Ver === 'FFMVU-1.8.0'
+      && automaticNode.value.note === 'automatic-schema-upgrade-v1.9'
+      && automaticNode.value.reducerVersion === 'FFMVU-1.9.0'
+      && automatic.state.MVUStatMenu_DB_Ver === 'FFMVU-1.9.0'
+      && !('WorldSim' in (automatic.state.Narrative as object)) && !('LastBeat' in (automatic.state.Narrative.Scene as object))
       && !('Mental_state' in automatic.state.Mainchar) && !('Chekhov' in automatic.state.Narrative)
       && automatic.state.Mainchar.Physiology.LastPhysAt.Time === '08:00',
     'legacy schema upgrade is deterministic and requires no user-supplied migration draft',
@@ -108,10 +109,10 @@ async function main() {
   assert(
     stagedMigrationNode.type === 'base' &&
     stagedMigrationNode.value.kind === 'fork' &&
-    stagedMigrationNode.value.reducerVersion === 'FFMVU-1.8.0' &&
+    stagedMigrationNode.value.reducerVersion === 'FFMVU-1.9.0' &&
     stagedMigrationNode.value.transcriptBoundary?.throughMessageId === checkpointBoundary.throughMessageId &&
     stagedMigrationNode.value.provenance?.source === 'schema-migration-checkpoint' &&
-    stagedMigration.state.MVUStatMenu_DB_Ver === 'FFMVU-1.8.0' &&
+    stagedMigration.state.MVUStatMenu_DB_Ver === 'FFMVU-1.9.0' &&
     !('Mental_state' in stagedMigration.state.Mainchar) &&
     !('Chekhov' in stagedMigration.state.Narrative),
     'legacy checkpoint stages deterministic current-schema authority without preserving retired fields',
@@ -157,14 +158,14 @@ async function main() {
   );
   assert(
     stagedRestoreNode.type === 'base' &&
-    stagedRestoreNode.value.reducerVersion === 'FFMVU-1.8.0' &&
+    stagedRestoreNode.value.reducerVersion === 'FFMVU-1.9.0' &&
     stagedRestoreNode.value.provenance?.source === 'portable-snapshot-checkpoint' &&
     stagedRestoreNode.value.provenance?.sourceSnapshotHash === legacyPortable.snapshotHash &&
     stagedRestoreNode.value.provenance?.sourceStateHash === legacyPortable.stateHash &&
-    stagedRestore.state.MVUStatMenu_DB_Ver === 'FFMVU-1.8.0' &&
+    stagedRestore.state.MVUStatMenu_DB_Ver === 'FFMVU-1.9.0' &&
     !('Mental_state' in stagedRestore.state.Mainchar) &&
     !('Chekhov' in stagedRestore.state.Narrative),
-    'legacy portable restore verifies original snapshot then stages migrated v1.8 state with original hashes in provenance',
+    'legacy portable restore verifies original snapshot then stages migrated v1.9 state with original hashes in provenance',
   );
 
   const v160Scope: StateScope = { userId: 'u', chatId: 'v160-physiology-cleanup' };

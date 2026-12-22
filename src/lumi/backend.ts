@@ -2198,7 +2198,8 @@ const interceptorHandler = async (messages: import('./spindle-lite.js').LumiLlmM
     injected.messages,
     pending.assistantNarrativeTimestamps ?? {},
     pending.recentChanges ?? null,
-    pending.stateHistory ?? null,
+    // STATE_TRAIL is no longer sent (schema 1.9): the model needs current values, and the prose already shows how they moved.
+    null,
   );
   const finalMessages = pending.diagnosticNoPatchProbe ? injectNoPatchProbe(historyMessages) : historyMessages;
   publish(pending.scope.userId, {

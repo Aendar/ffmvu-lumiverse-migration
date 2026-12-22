@@ -1,7 +1,7 @@
 import type { FFMVUState } from './state-schema.js';
-import { CURRENT_REDUCER_VERSION, LEGACY_REDUCER_VERSION, V160_REDUCER_VERSION, V170_REDUCER_VERSION } from './state-schema.js';
-import { normalizeState, normalizeStateV158, normalizeStateV160, normalizeStateV170 } from './state-normalize.js';
-import { validateState, validateStateV158, validateStateV160, validateStateV170 } from './state-validate.js';
+import { CURRENT_REDUCER_VERSION, LEGACY_REDUCER_VERSION, V160_REDUCER_VERSION, V170_REDUCER_VERSION, V180_REDUCER_VERSION } from './state-schema.js';
+import { normalizeState, normalizeStateV158, normalizeStateV160, normalizeStateV170, normalizeStateV180 } from './state-normalize.js';
+import { validateState, validateStateV158, validateStateV160, validateStateV170, validateStateV180 } from './state-validate.js';
 
 export interface ReducerImplementation {
   readonly version: string;
@@ -51,7 +51,14 @@ export const reducerV170: ReducerImplementation = {
   validate: validateStateV170,
 };
 
-export const currentReducerV180: ReducerImplementation = {
+/** Frozen 1.8 implementation for existing journal nodes. */
+export const reducerV180: ReducerImplementation = {
+  version: V180_REDUCER_VERSION,
+  normalize: normalizeStateV180,
+  validate: validateStateV180,
+};
+
+export const currentReducerV190: ReducerImplementation = {
   version: CURRENT_REDUCER_VERSION,
   normalize: normalizeState,
   validate: validateState,
@@ -62,6 +69,7 @@ export function createReducerRegistry(): ReducerRegistry {
   registry.register(legacyReducerV158);
   registry.register(reducerV160);
   registry.register(reducerV170);
-  registry.register(currentReducerV180);
+  registry.register(reducerV180);
+  registry.register(currentReducerV190);
   return registry;
 }

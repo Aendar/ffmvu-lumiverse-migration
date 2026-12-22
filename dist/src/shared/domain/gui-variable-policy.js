@@ -29,6 +29,8 @@ const VARIABLE_DYNAMIC_COLLECTION_PATTERNS = [
     ['Familiar', '*', 'Outfit', '*'],
     ['Narrative', 'GM_Notes', 'Active'],
     ['Narrative', 'GM_Notes', 'Archive'],
+    // 1.9: who is here; the retired collections above stay editable for chats not yet upgraded.
+    ['Narrative', 'Scene', 'Focus'],
     ['Narrative', 'WorldSim', 'Threads'],
     ['Narrative', 'WorldSim', 'Pressures'],
     ['Narrative', 'WorldSim', 'Archive'],

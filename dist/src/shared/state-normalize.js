@@ -1,6 +1,7 @@
-import { LEGACY_REDUCER_VERSION, STATE_SCHEMA_VERSION, V160_REDUCER_VERSION, V170_REDUCER_VERSION } from './state-schema.js';
+import { LEGACY_REDUCER_VERSION, STATE_SCHEMA_VERSION, V160_REDUCER_VERSION, V170_REDUCER_VERSION, V180_REDUCER_VERSION } from './state-schema.js';
 import { createLegacyDefaultState, DEFAULT_STATE_V160, LEGACY_DEFAULT_STATE } from './state-defaults.js';
 import { flattenOutfit } from './domain/outfit.js';
+import { migrateToV190 } from './domain/schema19.js';
 import { asArray, asRecord, clamp, clone, isRecord, lower, text, tupleValue, uniqueStrings } from './domain/value-utils.js';
 const CLOTHING_SLOTS = new Set(['Head', 'Torso', 'Legs', 'Feet', 'Extra']);
 const CLOTHING_LAYERS = new Set(['Underwear', 'Base', 'Outerwear']);
@@ -528,13 +529,49 @@ export function normalizeStateV170(input) {
     raw.MVUStatMenu_DB_Ver = V170_REDUCER_VERSION;
     return raw;
 }
-/** Current 1.8 normalization: clothes are one flat record per actor, see domain/outfit.ts. */
-export function normalizeState(input) {
+/** Frozen 1.8 normalization: clothes are one flat record per actor, see domain/outfit.ts. */
+export function normalizeStateV180(input) {
     const state = normalizeStateV170(input);
     for (const actor of [state.Mainchar, ...Object.values(asRecord(state.Familiar))]) {
         if (isRecord(actor))
             actor.Outfit = flattenOutfit(actor.Outfit);
     }
+    state.MVUStatMenu_DB_Ver = V180_REDUCER_VERSION;
+    return state;
+}
+function keepV190Fields(input) {
+    const kept = [];
+    const root = asRecord(input);
+    const visit = (owner, actor) => {
+        for (const container of ['Conditions', 'MentalStates']) {
+            for (const [key, raw] of Object.entries(asRecord(asRecord(owner)[container]))) {
+                if (isRecord(raw) && raw.Mods !== undefined)
+                    kept.push({ actor, container, key, field: 'Mods', value: clone(raw.Mods) });
+            }
+        }
+        const physiology = asRecord(asRecord(owner).Physiology);
+        for (const field of ['Rates', 'Slept']) {
+            if (physiology[field] !== undefined)
+                kept.push({ actor, container: 'Physiology', field, value: clone(physiology[field]) });
+        }
+    };
+    visit(root.Mainchar, ['Mainchar']);
+    for (const [id, member] of Object.entries(asRecord(root.Familiar)))
+        visit(member, ['Familiar', id]);
+    return kept;
+}
+/** Current 1.9 normalization: the 1.8 state with retired fields folded into their owners, see domain/schema19.ts. */
+export function normalizeState(input) {
+    const kept = keepV190Fields(input);
+    const state = normalizeStateV180(input);
+    for (const { actor, container, key, field, value } of kept) {
+        const owner = actor[0] === 'Mainchar' ? state.Mainchar : asRecord(asRecord(state.Familiar)[actor[1]]);
+        const holder = asRecord(owner[container]);
+        const target = key === undefined ? holder : asRecord(holder[key]);
+        if (owner[container] !== undefined && (key === undefined || isRecord(holder[key])))
+            target[field] = value;
+    }
+    migrateToV190(state);
     state.MVUStatMenu_DB_Ver = STATE_SCHEMA_VERSION;
     return state;
 }

@@ -1024,7 +1024,15 @@ export function setup(ctx) {
         const form = document.createElement('form');
         form.className = 'ffsm-card';
         const grid = make('div', 'ffsm-formgrid');
-        const date = textInput('Day 1');
+        const date = textInput('304 год после падения Империи, 23 июня');
+        const weekday = document.createElement('select');
+        weekday.className = 'ffsm-input';
+        for (const [index, day] of ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'].entries()) {
+            const option = document.createElement('option');
+            option.value = String(index);
+            option.textContent = day;
+            weekday.appendChild(option);
+        }
         const time = textInput('08:00');
         const weather = textInput('Clear');
         const location = textInput('Unspecified');
@@ -1043,7 +1051,7 @@ export function setup(ctx) {
         const charisma = textInput('85', 'number');
         charisma.min = '80';
         charisma.max = '100';
-        grid.append(field('Date', date), field('Time', time), field('Weather', weather), field('Location', location), field('Name', name), field('Age', age), field('Gender', gender), field('Race', race), field('Occupation', occupation), field('Level', level), field('EXP', exp), field('Core points', core), field('Charisma (80–100)', charisma));
+        grid.append(field('Date', date), field('Weekday', weekday), field('Time', time), field('Weather', weather), field('Location', location), field('Name', name), field('Age', age), field('Gender', gender), field('Race', race), field('Occupation', occupation), field('Level', level), field('EXP', exp), field('Core points', core), field('Charisma (80–100)', charisma));
         form.appendChild(grid);
         const statsCard = make('div', 'ffsm-card');
         statsCard.style.marginTop = '9px';
@@ -1106,6 +1114,7 @@ export function setup(ctx) {
                 requestId: requestId('newgame'),
                 gameStart: {
                     date: date.value.trim() || 'Day 1',
+                    weekday: Number(weekday.value) || 0,
                     time: time.value.trim() || '08:00',
                     weather: weather.value.trim() || 'Clear',
                     location: location.value.trim() || 'Unspecified',

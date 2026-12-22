@@ -1,5 +1,6 @@
 import type { MutableRecord } from '../state-schema.js';
 import { asRecord, isRecord, text, tupleValue } from './value-utils.js';
+import { effectStatBonus } from './effects.js';
 
 export const EQUIPMENT_RECONCILIATION_VERSION = 'equipment-derived-v1';
 
@@ -204,7 +205,8 @@ export function spendCorePoint(owner: MutableRecord, attribute: CorePointAttribu
 }
 
 /**
- * Canonical current derived-stat formula owner. This runs only while preparing
+ * Canonical current derived-stat formula owner. Effects with Mods (buffs,
+ * conditions) are added on top, so a bonus survives every recalculation. This runs only while preparing
  * a new explicit transaction; historical replay never calls it.
  */
 export function recalculateEquipmentDerivedStats(owner: MutableRecord): void {
@@ -214,7 +216,9 @@ export function recalculateEquipmentDerivedStats(owner: MutableRecord): void {
   const oldMaxMp = numericValue(owner, 'Mp_max', 0);
   const oldMaxSta = numericValue(owner, 'Sta_max', 0);
 
-  const next = derivedStats(owner);
+  const rules = derivedStats(owner);
+  const effects = effectStatBonus(owner);
+  const next = Object.fromEntries(DERIVED_STATS.map(stat => [stat, rules[stat] + effects[stat]])) as Record<DerivedStat, number>;
   const { Hp_max: hpMax, Mp_max: mpMax, Sta_max: staMax } = next;
 
   for (const stat of DERIVED_STATS) setNumeric(owner, stat, next[stat]);

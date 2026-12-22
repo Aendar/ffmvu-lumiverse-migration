@@ -23,16 +23,16 @@ Overview — в `OVERVIEW_SPEC.md`. Здесь остальные вкладки
 | Attributes | уровень, опыт, свободные очки | `Mainchar.Level`, `Exp`, `Core-points` |
 | | атрибуты, «+» | `Strength` … `Charisma`. «+» тратит очко: интент `attribute.spend`, `spendCorePoint`. Харизма за очки не растёт, как в оригинале |
 | | боевые и из чего складываются | значение — из стейта; разбор — `derivedStats` и `equipmentDerivedBonus` (`equipment-rules.ts`). Чего формула не знает, подписано «ещё» |
-| | навыки, таланты, эффекты | `Skills`, `Talents`; эффекты — `Conditions`, `Ailments`, `Buffs`. Баффы, у которых ключ начинается одним словом, сложены в группу |
+| | навыки, таланты, эффекты | `Skills` (талант — навык с `Passive: true`; старые `Talents` тоже показываются); эффекты — `Conditions` и `Buffs` (старые `Ailments` с 1.9 переносятся в `Conditions`). В разборе боевых — часть «эффекты» из `Mods` баффов и состояний. Баффы, у которых ключ начинается одним словом, сложены в группу |
 | Familiars | карточки сверху | `Familiar.*`: имя, место, HP, «в бою». Кто не рядом — приглушён |
 | | тело, характеристики, личное | поля фамильяра и его физиология. Атрибуты — через `attributeValue`: модель пишет их и как `Strength`, и как `STR`, и внутри `Stats` |
-| | отношение к герою | `Affection` и пара с `player` в `Narrative.Relationships` (`Bond`, `Sparks`, `Grudge`, `Fear`, `Dynamic`, `LastShift`) |
-| | настрой и состояние; навыки, таланты, эффекты | `MentalStates`, `InnerThreads`, `Conditions`; `Skills`, `Talents`, `Buffs` фамильяра |
+| | отношение к герою | пара с `player` в `Narrative.Relationships` (`Bond`, `Sparks`, `Grudge`, `Fear`, `Dynamic`). С 1.9 строки `Affection` нет: она слита в `Bond`, порог секрета — 90 `Bond` |
+| | настрой и состояние; навыки, таланты, эффекты | `MentalStates`, `InnerThreads`, `Conditions`; `Skills` (с `Passive` — «талант»), `Spells`, `Buffs` фамильяра |
 | Items | кто, деньги | монеты из инвентаря; несколько стопок одного металла складываются |
 | | экипировка | `Equipment`, лимиты мест, «Снять» |
 | | инвентарь по видам | `Inventory`, «Надеть» с выбором кому, × — выбросить |
 | Wardrobe | одежда | `Outfit`, см. `OUTFIT.md`. Розовый вид оригинала, слева надетое, справа остальное. Новый список (макеты `WardBig`…) владелец не утвердил; готовый код есть в `595f175`, `statusmenu-wardrobe.ts` |
-| World | события, фракции, места, руины | `World_Calc`: `Events`, `Factions`, `Locations`, `Ruins` |
+| World | события, фракции, места, руины | `World_Calc`: `Events`, `Factions`, `Locations`; руины — места с `Ruin: true` (с 1.9), своей карточкой как раньше. Неточная дата — «примерно» (`Approximate`) |
 | People | NPC, кроме фамильяров | `Narrative.NPCs`, отношения — `Narrative.Relationships`; кто в сцене — первым |
 | Variables | всё остальное | `variables-editor.ts` |
 

@@ -2,7 +2,7 @@ import { canonicalHash } from '../shared/hashing.js';
 import { applyJsonPatch, assertModelOperationPolicy, assertPatchResourceLimits, canonicalizeIncomingModelOperation } from '../shared/json-patch.js';
 import { assertModelPatchAuthorization } from '../shared/patch-policy.js';
 import { computeProjectionConsumptionPatchForReducer } from '../shared/projection-consumption.js';
-import { CURRENT_PROJECTION_VERSION, CURRENT_REDUCER_VERSION, LEGACY_PROJECTION_VERSION, LEGACY_REDUCER_VERSION, STATE_SCHEMA_VERSION } from '../shared/state-schema.js';
+import { CURRENT_PROJECTION_VERSION, CURRENT_REDUCER_VERSION, LEGACY_PROJECTION_VERSION, LEGACY_REDUCER_VERSION, STATE_SCHEMA_VERSION, V180_REDUCER_VERSION } from '../shared/state-schema.js';
 import { createDefaultState, createLegacyDefaultState } from '../shared/state-defaults.js';
 import { AnchorStore } from '../persistence/anchor-store.js';
 import { EventStore } from '../persistence/event-store.js';
@@ -14,6 +14,8 @@ import { applyGameStartPayload } from '../shared/domain/gamestart.js';
 import { extractLegacyImport } from '../shared/domain/snapshot.js';
 import { applyGuiIntent, buildGuiIntentPatch, buildStatePatch } from '../shared/domain/gui-intents.js';
 import { translateOutfitOperations } from '../shared/domain/outfit.js';
+import { translateRetiredOperations } from '../shared/domain/schema19.js';
+import { reconcileTurn, TURN_RECONCILIATION_VERSION } from '../shared/domain/turn-reconciliation.js';
 import { reconcileModelEquipmentState } from '../shared/domain/equipment-reconciliation.js';
 import { EQUIPMENT_RECONCILIATION_VERSION } from '../shared/domain/equipment-rules.js';
 const HPH_SCENE_ROOT = '/Narrative/Scene/HPH';
@@ -426,7 +428,7 @@ export class StateService {
             kind: 'migration',
             anchor: structuredClone(input.anchor),
             requestId: input.requestId,
-            note: 'automatic-schema-upgrade-v1.8',
+            note: 'automatic-schema-upgrade-v1.9',
             reducerVersion: CURRENT_REDUCER_VERSION,
             projectionVersion: CURRENT_PROJECTION_VERSION,
             promptProtocolVersion: 'ffmvu-model-state-v1',
@@ -525,7 +527,10 @@ export class StateService {
             try {
                 assertPatchResourceLimits(rawPatch);
                 assertModelOperationPolicy(rawPatch);
-                const currentPatch = parentArtifact.value.reducerVersion === CURRENT_REDUCER_VERSION ? translateOutfitOperations(parent.state, rawPatch) : rawPatch;
+                const parentVersion = parentArtifact.value.reducerVersion;
+                const flatOutfit = parentVersion === CURRENT_REDUCER_VERSION || parentVersion === V180_REDUCER_VERSION;
+                const outfitPatch = flatOutfit ? translateOutfitOperations(parent.state, rawPatch) : rawPatch;
+                const currentPatch = parentVersion === CURRENT_REDUCER_VERSION ? translateRetiredOperations(parent.state, outfitPatch) : outfitPatch;
                 const patchWithStructuralParents = withRequiredModelStructuralParents(parent.state, currentPatch);
                 for (const rawOperation of patchWithStructuralParents) {
                     const operations = canonicalizeIncomingModelOperation(workingState, rawOperation);
@@ -556,9 +561,14 @@ export class StateService {
             let reconciledStateHash = r1StateHash;
             let reconciliationPatch = [];
             let reconciliationCommitId = null;
-            if (hasModelPatch && parentArtifact.value.reducerVersion === CURRENT_REDUCER_VERSION) {
+            let equipmentChanged = false;
+            // A reply that carried a patch block, even an empty one, is a turn: time passes and the system keeps the books.
+            const isTurn = input.patch !== null && input.patch !== undefined;
+            if ((hasModelPatch || isTurn) && parentArtifact.value.reducerVersion === CURRENT_REDUCER_VERSION) {
                 try {
-                    const candidate = reducer.normalize(reconcileModelEquipmentState(parent.state, r1State, canonicalPatch));
+                    const equipped = reducer.normalize(reconcileModelEquipmentState(parent.state, r1State, canonicalPatch));
+                    equipmentChanged = buildStatePatch(r1State, equipped).length > 0;
+                    const candidate = isTurn ? reducer.normalize(reconcileTurn(parent.state, equipped, canonicalPatch)) : equipped;
                     const errors = reducer.validate(candidate);
                     if (errors.length)
                         throw new Error('Invalid equipment reconciliation result: ' + errors.join('; '));
@@ -602,7 +612,7 @@ export class StateService {
                     patch: structuredClone(reconciliationPatch), patchHash: await canonicalHash(reconciliationPatch), reducerVersion: parentArtifact.value.reducerVersion, resultStateHash: reconciledStateHash,
                     projectionBinding: { sourceKind: 'node', sourceNodeId: reconciliationCommitId, sourceStateHash: reconciledStateHash, projectionVersion: input.projectionVersion, promptProtocolVersion: input.promptProtocolVersion, promptViewHash: nextPromptViewHash },
                     transactionId, previousStoreRevisionId: physical.head.revisionId, previousStoreRevisionHash: physical.headHash, requestId: input.requestId,
-                    note: EQUIPMENT_RECONCILIATION_VERSION, createdAt: isoNow(),
+                    note: [equipmentChanged ? EQUIPMENT_RECONCILIATION_VERSION : '', isTurn ? TURN_RECONCILIATION_VERSION : ''].filter(Boolean).join('+') || EQUIPMENT_RECONCILIATION_VERSION, createdAt: isoNow(),
                 });
             }
             const consumptionPatch = computeProjectionConsumptionPatchForReducer(parentArtifact.value.reducerVersion, preConsumptionState, nextProjection);
@@ -629,7 +639,7 @@ export class StateService {
                 finalStateHash = consumedStateHash;
                 finalState = consumedState;
             }
-            else if (!modelCommitId) {
+            else if (!modelCommitId && !reconciliationCommitId) {
                 const binding = parentArtifact.value.projectionBinding;
                 const directMatches = binding.sourceKind === 'node' && binding.sourceNodeId === parent.nodeId && binding.sourceStateHash === parent.stateHash &&
                     binding.projectionVersion === input.projectionVersion && binding.promptProtocolVersion === input.promptProtocolVersion &&

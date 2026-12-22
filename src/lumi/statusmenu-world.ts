@@ -33,7 +33,10 @@ const WD_REPUTATION: Record<string, string> = { hostile: 'враждебны', s
 /** When an event happened, from whichever date it has. */
 function wdWhen(item: MutableRecord, state: TabHooks['state']): string {
   for (const key of ['OccurredAt', 'BelievedOccurredAt', 'ObservedAt', 'LearnedAt', 'StartedAt']) {
-    if (isRecord(item[key])) return tkWhen(state, ovStr(item[key], 'Date'), ovStr(item[key], 'Time'));
+    if (!isRecord(item[key])) continue;
+    const when = tkWhen(state, ovStr(item[key], 'Date'), ovStr(item[key], 'Time'));
+    // 1.9: an uncertain date is OccurredAt with Approximate: true.
+    return when && (key === 'BelievedOccurredAt' || (key === 'OccurredAt' && item.Approximate === true)) ? 'примерно ' + when : when;
   }
   return '';
 }
@@ -58,10 +61,13 @@ const WD_BESIDE = 38;
 export function renderWorldTab(tab: HTMLElement, hooks: TabHooks): void {
   const world = asRecord(hooks.state.World_Calc);
   const section = (title: string, key: string): HTMLElement | null => {
-    const records = tkRecords(world[key]);
+    // 1.9: ruins are locations with Ruin: true; they keep their own card.
+    const source = key === 'Ruins' ? world.Locations : world[key];
+    const records = tkRecords(source).filter(([, item]) => key === 'Ruins' ? item.Ruin === true : key === 'Locations' ? item.Ruin !== true : true)
+      .concat(key === 'Ruins' ? tkRecords(world.Ruins) : []);
     if (!records.length) return null;
     const list = ovEl('div', 'tk-list');
-    for (const [id, item] of records) list.appendChild(tkEntry(wdEntry(key, id, item, hooks.state), hooks));
+    for (const [id, item] of records) list.appendChild(tkEntry(wdEntry(key === 'Ruins' && item.Ruin === true ? 'Locations' : key, id, item, hooks.state), hooks));
     return tkCard('', tkHead(title + ' · ' + records.length), list);
   };
   const left = ovEl('div', 'ov-col');
@@ -82,8 +88,9 @@ interface WdPerson { id: string; name: string; npc: MutableRecord; present: bool
 
 export function wdPeople(state: TabHooks['state']): WdPerson[] {
   const narrative = asRecord(state.Narrative);
-  const scene = asRecord(narrative.Scene).PresentNPCs;
-  const present = new Set((Array.isArray(scene) ? scene : []).map(String));
+  // 1.9: who is here is the set of Scene.Focus keys (before it, Scene.PresentNPCs).
+  const scene = asRecord(narrative.Scene);
+  const present = new Set(Array.isArray(scene.PresentNPCs) ? scene.PresentNPCs.map(String) : Object.keys(asRecord(scene.Focus)));
   const familiars = new Set(Object.entries(asRecord(state.Familiar)).flatMap(([id, member]) => [id, statusText(asRecord(member).ID, id)]));
   return Object.entries(asRecord(narrative.NPCs))
     .filter(([id, npc]) => isRecord(npc) && !familiars.has(id))
@@ -118,21 +125,16 @@ export function renderPeopleTab(tab: HTMLElement, hooks: TabHooks): void {
     const side = ovEl('div');
     side.style.minWidth = '0';
     const dynamic = relation ? ovStr(relation, 'Dynamic') : '';
-    const shift = relation ? ovStr(relation, 'LastShift') : '';
     if (relation) {
       const axes = ovEl('div', 'wd-axes');
       for (const [label, field, color, centred] of FM_AXES) axes.appendChild(fmAxis(label, 'wd:' + id + ':' + field, ovNum(relation, field) ?? 0, color, centred));
       side.appendChild(axes);
-      if (dynamic || shift) {
-        const line = ovEl('div', 'wd-dynamic', dynamic);
-        if (shift) line.appendChild(ovEl('span', '', (dynamic ? ' · ' : '') + shift));
-        side.appendChild(line);
-      }
+      if (dynamic) side.appendChild(ovEl('div', 'wd-dynamic', dynamic));
     } else side.appendChild(ovEl('div', 'tk-none', 'отношения ещё не сложились'));
     row.append(who, side);
     row.addEventListener('click', () => {
       const shown: MutableRecord = {};
-      for (const [label, value] of [['Кто', role], ['Сейчас', status], ['Где', ovStr(npc, 'Location')], ['Виделись', seen], ['Отношение', dynamic], ['Последнее', shift]]) if (value) shown[label] = value;
+      for (const [label, value] of [['Кто', role], ['Сейчас', status], ['Где', ovStr(npc, 'Location')], ['Виделись', seen], ['Отношение', dynamic], ['Почему', relation ? ovStr(relation, 'Evidence') : '']]) if (value) shown[label] = value;
       hooks.detail(person.name, shown);
     });
     list.appendChild(row);

@@ -57,10 +57,19 @@ async function main(): Promise<void> {
     { op: 'replace', path: '/Narrative/NextNpcId', value: 3 },
   ], 'must be one exact add at entity root', 'a field write before the entity exists is still rejected');
 
-  denied(base, [
+  // 1.9: the system advances NextNpcId itself, so a new NPC no longer needs the write...
+  allowed(base, [
     { op: 'add', path: '/Narrative/NPCs/npc_0002', value: { ID: 'npc_0002' } },
     { op: 'add', path: '/Narrative/NPCs/npc_0002/Location', value: 'двор' },
-  ], 'must advance Narrative.NextNpcId atomically', 'follow-ups do not bypass NextNpcId allocation');
+  ], 'new NPC without a NextNpcId write is allowed; the system advances it');
+  // ...but a wrong one is still refused, and the id must still come from NextNpcId.
+  denied(base, [
+    { op: 'add', path: '/Narrative/NPCs/npc_0002', value: { ID: 'npc_0002' } },
+    { op: 'replace', path: '/Narrative/NextNpcId', value: 5 },
+  ], 'must advance Narrative.NextNpcId atomically', 'a wrong NextNpcId write is still rejected');
+  denied(base, [
+    { op: 'add', path: '/Narrative/NPCs/npc_0007', value: { ID: 'npc_0007' } },
+  ], 'must allocate contiguously from NextNpcId', 'new NPC id must still come from NextNpcId');
 
   denied(base, [
     { op: 'add', path: '/Narrative/NPCs/npc_0003', value: { ID: 'npc_0003' } },

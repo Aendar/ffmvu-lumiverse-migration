@@ -119,13 +119,15 @@ export interface FamiliarMemberState extends MutableRecord {
 }
 
 export interface SceneState extends MutableRecord {
-  Focus: string;
-  LastBeat: string;
-  OpenLoops: string[];
-  PresentNPCs: string[];
-  LocationKey: string;
-  RelevantWorldKeys: string[];
-  Changed: boolean;
+  /** 1.9: who is here and how, keyed by actor ID ("player", npc_0001, a familiar ID) or a short label for an unnamed person. Before 1.9: one text. */
+  Focus: Record<string, string> | string;
+  /** Retired in 1.9 (kept optional for the frozen readers of older schemas). */
+  LastBeat?: string;
+  OpenLoops?: string[];
+  PresentNPCs?: string[];
+  LocationKey?: string;
+  RelevantWorldKeys?: string[];
+  Changed?: boolean;
   HPH?: MutableRecord;
 }
 
@@ -144,7 +146,8 @@ export interface FFMVUState extends MutableRecord {
   World_Calc: {
     Factions: MutableRecord;
     Locations: MutableRecord;
-    Ruins: MutableRecord;
+    /** Retired in 1.9: a ruin is a location with Ruin: true. */
+    Ruins?: MutableRecord;
     Events: MutableRecord;
   } & MutableRecord;
   World: WorldState;
@@ -179,7 +182,7 @@ export interface LegacyFFMVUState extends Omit<FFMVUState, 'Mainchar' | 'Familia
 
 export type PromptView = MutableRecord;
 
-export const STATE_SCHEMA_VERSION = 'FFMVU-1.8.0';
+export const STATE_SCHEMA_VERSION = 'FFMVU-1.9.0';
 export const LEGACY_REDUCER_VERSION = 'FFMVU-1.5.8';
 export const LEGACY_PROJECTION_VERSION = 'FFMVU-1.5.8';
 /** Frozen 1.6 semantics, retained for historic commit replay. */
@@ -188,8 +191,11 @@ export const V160_PROJECTION_VERSION = 'FFMVU-1.6.0';
 /** Frozen 1.7 semantics, retained for historic commit replay. */
 export const V170_REDUCER_VERSION = 'FFMVU-1.7.0';
 export const V170_PROJECTION_VERSION = 'FFMVU-1.7.0';
-export const CURRENT_REDUCER_VERSION = 'FFMVU-1.8.0';
-export const CURRENT_PROJECTION_VERSION = 'FFMVU-1.8.0';
+/** Frozen 1.8 semantics, retained for historic commit replay. */
+export const V180_REDUCER_VERSION = 'FFMVU-1.8.0';
+export const V180_PROJECTION_VERSION = 'FFMVU-1.8.0';
+export const CURRENT_REDUCER_VERSION = 'FFMVU-1.9.0';
+export const CURRENT_PROJECTION_VERSION = 'FFMVU-1.9.0';
 
 export const REQUIRED_WORLD_TUPLES = ['Date', 'Time', 'Location', 'Weather'] as const;
 export const REQUIRED_MAINCHAR_TUPLES = [

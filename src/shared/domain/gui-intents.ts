@@ -251,6 +251,14 @@ function imageSet(state: FFMVUState, intent: Extract<GuiIntent, { type: 'image.s
 function familiarFlagSet(state: FFMVUState, intent: Extract<GuiIntent, { type: 'familiar.flag.set' }>): void {
   const familiar = ownerRecord(state, { kind: 'familiar', id: intent.familiarId });
   setScalarPreservingTuple(familiar, intent.field, intent.value);
+  // 1.9: being here means having a line in Scene.Focus.
+  if (intent.field === 'Is_present') {
+    const scene = state.Narrative.Scene as unknown as MutableRecord;
+    const focus = isRecord(scene.Focus) ? scene.Focus : {};
+    if (intent.value && !(intent.familiarId in focus)) focus[intent.familiarId] = '';
+    if (!intent.value) delete focus[intent.familiarId];
+    scene.Focus = focus;
+  }
 }
 
 function wearOutfit(state: FFMVUState, intent: Extract<GuiIntent, { type: 'outfit.wear' }>): void {
@@ -299,8 +307,14 @@ function deleteMaincharEditableEntry(
   delete collection[itemKey];
 }
 
+function talentCollection(state: FFMVUState, key: string): 'Skills' | 'Talents' {
+  const talents = (state.Mainchar as unknown as MutableRecord).Talents;
+  return isRecord(talents) && Object.prototype.hasOwnProperty.call(talents, key) ? 'Talents' : 'Skills';
+}
+
 function worldCalcCollection(state: FFMVUState, section: GuiWorldCalcSection): MutableRecord {
-  const collection = asRecord((state.World_Calc as unknown as MutableRecord)[section]);
+  // 1.9: a ruin is a location with Ruin: true.
+  const collection = asRecord((state.World_Calc as unknown as MutableRecord)[section === 'Ruins' ? 'Locations' : section]);
   if (!isRecord(collection)) throw new Error('GUI_WORLDCALC_COLLECTION_NOT_FOUND: ' + section);
   return collection;
 }
@@ -440,8 +454,9 @@ export function applyGuiIntent(input: FFMVUState, intent: GuiIntent): FFMVUState
   else if (intent.type === 'familiar.flag.set') familiarFlagSet(state, intent);
   else if (intent.type === 'skill.update') updateMaincharEditableEntry(state, 'Skills', intent.skillKey, intent.fields);
   else if (intent.type === 'skill.delete') deleteMaincharEditableEntry(state, 'Skills', intent.skillKey);
-  else if (intent.type === 'talent.update') updateMaincharEditableEntry(state, 'Talents', intent.talentKey, intent.fields);
-  else if (intent.type === 'talent.delete') deleteMaincharEditableEntry(state, 'Talents', intent.talentKey);
+  // 1.9: talents are skills with Passive: true; a chat still on an older schema keeps its Talents.
+  else if (intent.type === 'talent.update') updateMaincharEditableEntry(state, talentCollection(state, intent.talentKey), intent.talentKey, intent.fields);
+  else if (intent.type === 'talent.delete') deleteMaincharEditableEntry(state, talentCollection(state, intent.talentKey), intent.talentKey);
   else if (intent.type === 'worldcalc.update') worldCalcUpdate(state, intent);
   else if (intent.type === 'worldcalc.delete') worldCalcDelete(state, intent);
   else if (intent.type === 'realestate.update') realEstateUpdate(state, intent);

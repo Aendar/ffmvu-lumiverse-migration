@@ -1,6 +1,6 @@
 import type { JsonPatchOperation } from './json-patch.js';
 import type { FFMVUState, MutableRecord, PromptView } from './state-schema.js';
-import { LEGACY_REDUCER_VERSION, V160_REDUCER_VERSION } from './state-schema.js';
+import { CURRENT_REDUCER_VERSION, LEGACY_REDUCER_VERSION, V160_REDUCER_VERSION } from './state-schema.js';
 import { asRecord } from './domain/value-utils.js';
 
 /** v1.6+ has no audit subsystem: only clear the one-turn scene-change cache. */
@@ -29,5 +29,7 @@ export function computeProjectionConsumptionPatchForReducer(
 ): JsonPatchOperation[] {
   if (reducerVersion === LEGACY_REDUCER_VERSION) return computeProjectionConsumptionPatchV158(state, nextProjection);
   if (reducerVersion === V160_REDUCER_VERSION) return computeProjectionConsumptionPatch(state, nextProjection);
+  // 1.9 has no scene-change cache to consume.
+  if (reducerVersion === CURRENT_REDUCER_VERSION) return [];
   return computeProjectionConsumptionPatch(state, nextProjection);
 }

@@ -156,7 +156,8 @@ function fmPortrait(item: FmMember, hooks: TabHooks): HTMLElement {
   return box;
 }
 
-function fmPersonal(member: MutableRecord): HTMLElement {
+function fmPersonal(item: FmMember, hooks: TabHooks): HTMLElement {
+  const member = item.member;
   const pairs = ovEl('div', 'fm-pairs');
   const add = (label: string, value: string, locked = false): void => {
     if (!value) return;
@@ -167,9 +168,11 @@ function fmPersonal(member: MutableRecord): HTMLElement {
   for (const [label, field] of [['Пол', 'Gender'], ['Рост', 'Height'], ['Грудь', 'Cup_Size'], ['Фигура', 'Body_Measurements'], ['Волосы', 'CurrentHairstyle'], ['Близость, раз', 'Sex_count'], ['Lewdness', 'Lewdness'], ['Control', 'Control_desire'], ['M-level', 'M_level']]) {
     add(label, ovStr(member, field));
   }
-  const open = (ovNum(member, 'Affection') ?? 0) >= 90;
+  // 1.9: the gate is the familiar's Bond towards the player (Affection was merged into it).
+  const relation = fmRelation(hooks.state, [item.id, statusText(member.ID, item.id)]);
+  const open = ((relation ? ovNum(relation, 'Bond') : null) ?? ovNum(member, 'Affection') ?? 0) >= 90;
   const secret = ovStr(member, 'Secret');
-  add('Секрет', open ? secret : 'с 90 привязанности', !open);
+  add('Секрет', open ? secret : 'с 90 доверия', !open);
   const card = tkCard('', tkHead('Личное'), pairs);
   card.style.flex = 'none';
   return card;
@@ -274,16 +277,10 @@ export const FM_AXES: Array<[string, string, string, boolean]> = [
 function fmAttitude(item: FmMember, hooks: TabHooks): HTMLElement {
   const relation = fmRelation(hooks.state, [item.id, statusText(item.member.ID, item.id)]);
   const axes = ovEl('div', 'fm-axes');
-  axes.appendChild(fmAxis('Привязанность', 'fm:' + item.id + ':affection', ovNum(item.member, 'Affection'), 'linear-gradient(90deg,#ff5c8d,#ff80ab)'));
   if (relation) for (const [label, field, color, centred] of FM_AXES) axes.appendChild(fmAxis(label, 'fm:' + item.id + ':' + field, ovNum(relation, field) ?? 0, color, centred));
   const card = tkCard('', tkHead('Отношение к герою'), axes);
   const dynamic = relation ? ovStr(relation, 'Dynamic') : '';
-  const shift = relation ? ovStr(relation, 'LastShift') : '';
-  if (dynamic || shift) {
-    const last = ovEl('div', 'fm-last', dynamic);
-    if (shift) last.appendChild(ovEl('span', '', (dynamic ? ' · ' : '') + shift));
-    card.appendChild(last);
-  }
+  if (dynamic) card.appendChild(ovEl('div', 'fm-last', dynamic));
   return card;
 }
 
@@ -308,11 +305,13 @@ function fmKit(item: FmMember, hooks: TabHooks): HTMLElement {
   const entries: TkEntry[] = [];
   for (const [domain, label] of [['Skills', ''], ['Spells', 'заклинание'], ['Talents', 'талант'], ['Buffs', 'эффект'], ['Ailments', 'недуг']]) {
     for (const [key, entry] of tkRecords(member[domain])) {
+      // 1.9: a talent is a skill with Passive: true.
+      const kind = domain === 'Skills' && entry.Passive === true ? 'талант' : label;
       const tier = statusText(entry.Tier, '').trim();
       const cost = statusText(entry.Cost, '').trim();
       entries.push({
         name: tkTitle(key, entry), desc: tkDesc(entry), value: entry, path: ['Familiar', id, domain, key],
-        meta: [label, tier && (/^\d+$/.test(tier) ? 'Tier ' + tier : tier), /^[—–-]*$/.test(cost) ? '' : cost].filter(Boolean).join(' · '),
+        meta: [kind, tier && (/^\d+$/.test(tier) ? 'Tier ' + tier : tier), /^[—–-]*$/.test(cost) ? '' : cost].filter(Boolean).join(' · '),
       });
     }
   }
@@ -342,7 +341,7 @@ export function renderFamiliarsTab(tab: HTMLElement, hooks: TabHooks): void {
   if (!solo) grid.appendChild(fmPicker(members, selected, hooks));
 
   const side = ovEl('div', 'ov-col fm-side');
-  side.append(fmPortrait(selected, hooks), fmPersonal(selected.member));
+  side.append(fmPortrait(selected, hooks), fmPersonal(selected, hooks));
   const main = ovEl('div', 'ov-col');
   const first = ovEl('div', 'fm-two');
   first.style.gridTemplateColumns = 'minmax(0,1.3fr) minmax(0,1fr)';

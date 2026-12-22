@@ -1,5 +1,6 @@
 import type { FFMVUState, LabeledValue } from '../state-schema.js';
-import { clone } from './value-utils.js';
+import { asRecord, clone } from './value-utils.js';
+import { calendarRecord, findEra, normalizeCalendar, parseDate } from './calendar.js';
 
 export interface GameStartStats {
   str: number;
@@ -11,6 +12,8 @@ export interface GameStartStats {
 
 export interface GameStartPayload {
   date: string;
+  /** Weekday of the start date, an index into the calendar's weekdays (0 = понедельник). */
+  weekday?: number;
   time: string;
   weather: string;
   location: string;
@@ -67,6 +70,17 @@ export function applyGameStartPayload(inputState: FFMVUState, payloadInput: Game
   const mc = state.Mainchar as unknown as Record<string, unknown>;
 
   tupleSet(world, 'Date', payload.date, 'Date');
+  // The start date fixes the calendar: its numbers and which weekday it is.
+  const calendar = normalizeCalendar({ ...asRecord(world.Calendar), Anchor: undefined, Today: undefined });
+  const era = findEra(calendar, payload.date);
+  if (era) calendar.Era = era;
+  const start = parseDate(calendar, payload.date);
+  if (start) {
+    calendar.Today = start;
+    const weekday = Math.trunc(Number(payload.weekday) || 0);
+    calendar.Anchor = { ...start, Weekday: weekday >= 0 && weekday < calendar.Weekdays.length ? weekday : 0 };
+  }
+  world.Calendar = calendarRecord(calendar);
   tupleSet(world, 'Time', payload.time, 'Time');
   tupleSet(world, 'Weather', payload.weather, 'Weather');
   tupleSet(world, 'Location', payload.location, 'Location');
@@ -117,8 +131,6 @@ export function applyGameStartPayload(inputState: FFMVUState, payloadInput: Game
   const request = String(payload.weaponRequest || '').trim();
   tupleSet(mc, 'Starting_weapon_request', request, 'One-shot starting weapon preference');
   tupleSet(mc, 'Starting_weapon_status', request ? 'pending' : 'none', 'none | pending | fulfilled');
-  state.Narrative.Scene.LocationKey = payload.location;
-  state.Narrative.Scene.Changed = true;
   state.GameStarted = true;
   return state;
 }

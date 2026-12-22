@@ -42,7 +42,8 @@ export type CorePointAttribute = typeof CORE_POINT_ATTRIBUTES[number];
  */
 export declare function spendCorePoint(owner: MutableRecord, attribute: CorePointAttribute): void;
 /**
- * Canonical current derived-stat formula owner. This runs only while preparing
+ * Canonical current derived-stat formula owner. Effects with Mods (buffs,
+ * conditions) are added on top, so a bonus survives every recalculation. This runs only while preparing
  * a new explicit transaction; historical replay never calls it.
  */
 export declare function recalculateEquipmentDerivedStats(owner: MutableRecord): void;

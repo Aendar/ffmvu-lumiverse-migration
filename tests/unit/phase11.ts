@@ -74,7 +74,7 @@ async function main(): Promise<void> {
   const goldenStore = new EventStore(goldenStorage);
   const committed = [];
   for (const nodeId of golden.committedNodeIds) committed.push(await goldenStore.readCommit(goldenScope, nodeId));
-  const reconciliationCommits = committed.filter(commit => commit.note === 'equipment-derived-v1');
+  const reconciliationCommits = committed.filter(commit => String(commit.note).split('+').includes('equipment-derived-v1'));
   assert(reconciliationCommits.length === 1, 'equipment transaction contains exactly one versioned reconciliation commit');
   const reconciliation = reconciliationCommits[0];
   assert(reconciliation.kind === 'system', 'equipment reconciliation is explicit system evidence');
@@ -106,7 +106,7 @@ async function main(): Promise<void> {
   const unrelatedStore = new EventStore(oldStorage);
   const unrelatedCommits = [];
   for (const nodeId of unrelated.committedNodeIds) unrelatedCommits.push(await unrelatedStore.readCommit(oldScope, nodeId));
-  assert(!unrelatedCommits.some(commit => commit.note === 'equipment-derived-v1'), 'unrelated model turn does not create an equipment reconciliation commit');
+  assert(!unrelatedCommits.some(commit => String(commit.note).split('+').includes('equipment-derived-v1')), 'unrelated model turn does not create an equipment reconciliation commit');
 
   // Core-stat invalidation also owns derived maxima and locks the chosen stamina rule.
   const staminaStorage = new MemoryJsonStorage();
@@ -121,7 +121,7 @@ async function main(): Promise<void> {
   const staminaStore = new EventStore(staminaStorage);
   const staminaCommits = [];
   for (const nodeId of stamina.committedNodeIds) staminaCommits.push(await staminaStore.readCommit(staminaScope, nodeId));
-  assert(staminaCommits.some(commit => commit.note === 'equipment-derived-v1'), 'core-stat invalidation persists derived outputs as an explicit reconciliation commit');
+  assert(staminaCommits.some(commit => String(commit.note).split('+').includes('equipment-derived-v1')), 'core-stat invalidation persists derived outputs as an explicit reconciliation commit');
 
   // Equipment core-stat bonuses are applied as a delta, matching typed GUI equip semantics.
   const bonusStorage = new MemoryJsonStorage();

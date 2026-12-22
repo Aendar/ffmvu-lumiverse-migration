@@ -116,13 +116,15 @@ export interface FamiliarMemberState extends MutableRecord {
     CurrentHairstyle?: LabeledValue<string>;
 }
 export interface SceneState extends MutableRecord {
-    Focus: string;
-    LastBeat: string;
-    OpenLoops: string[];
-    PresentNPCs: string[];
-    LocationKey: string;
-    RelevantWorldKeys: string[];
-    Changed: boolean;
+    /** 1.9: who is here and how, keyed by actor ID ("player", npc_0001, a familiar ID) or a short label for an unnamed person. Before 1.9: one text. */
+    Focus: Record<string, string> | string;
+    /** Retired in 1.9 (kept optional for the frozen readers of older schemas). */
+    LastBeat?: string;
+    OpenLoops?: string[];
+    PresentNPCs?: string[];
+    LocationKey?: string;
+    RelevantWorldKeys?: string[];
+    Changed?: boolean;
     HPH?: MutableRecord;
 }
 export interface NarrativeState extends MutableRecord {
@@ -147,7 +149,8 @@ export interface FFMVUState extends MutableRecord {
     World_Calc: {
         Factions: MutableRecord;
         Locations: MutableRecord;
-        Ruins: MutableRecord;
+        /** Retired in 1.9: a ruin is a location with Ruin: true. */
+        Ruins?: MutableRecord;
         Events: MutableRecord;
     } & MutableRecord;
     World: WorldState;
@@ -185,7 +188,7 @@ export interface LegacyFFMVUState extends Omit<FFMVUState, 'Mainchar' | 'Familia
     Narrative: LegacyNarrativeState;
 }
 export type PromptView = MutableRecord;
-export declare const STATE_SCHEMA_VERSION = "FFMVU-1.8.0";
+export declare const STATE_SCHEMA_VERSION = "FFMVU-1.9.0";
 export declare const LEGACY_REDUCER_VERSION = "FFMVU-1.5.8";
 export declare const LEGACY_PROJECTION_VERSION = "FFMVU-1.5.8";
 /** Frozen 1.6 semantics, retained for historic commit replay. */
@@ -194,7 +197,10 @@ export declare const V160_PROJECTION_VERSION = "FFMVU-1.6.0";
 /** Frozen 1.7 semantics, retained for historic commit replay. */
 export declare const V170_REDUCER_VERSION = "FFMVU-1.7.0";
 export declare const V170_PROJECTION_VERSION = "FFMVU-1.7.0";
-export declare const CURRENT_REDUCER_VERSION = "FFMVU-1.8.0";
-export declare const CURRENT_PROJECTION_VERSION = "FFMVU-1.8.0";
+/** Frozen 1.8 semantics, retained for historic commit replay. */
+export declare const V180_REDUCER_VERSION = "FFMVU-1.8.0";
+export declare const V180_PROJECTION_VERSION = "FFMVU-1.8.0";
+export declare const CURRENT_REDUCER_VERSION = "FFMVU-1.9.0";
+export declare const CURRENT_PROJECTION_VERSION = "FFMVU-1.9.0";
 export declare const REQUIRED_WORLD_TUPLES: readonly ["Date", "Time", "Location", "Weather"];
 export declare const REQUIRED_MAINCHAR_TUPLES: readonly ["Name", "Age", "Gender", "Race", "Occupation", "Level", "Strength", "Agility", "Constitution", "Intelligence", "Wisdom", "Charisma"];

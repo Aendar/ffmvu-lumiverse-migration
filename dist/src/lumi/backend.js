@@ -2071,7 +2071,9 @@ const interceptorHandler = async (messages, context) => {
     const promptMessages = stripHistoricalStateBlocks(suppressChatHistoryBySourceIds(messages, pending.suppressedHistoryMessageIds ?? []));
     const injected = injectFrozenModelState(promptMessages, pending.projectionView);
     pending.injectionMode = injected.mode;
-    const historyMessages = injectNarrativeHistoryContext(injected.messages, pending.assistantNarrativeTimestamps ?? {}, pending.recentChanges ?? null, pending.stateHistory ?? null);
+    const historyMessages = injectNarrativeHistoryContext(injected.messages, pending.assistantNarrativeTimestamps ?? {}, pending.recentChanges ?? null, 
+    // STATE_TRAIL is no longer sent (schema 1.9): the model needs current values, and the prose already shows how they moved.
+    null);
     const finalMessages = pending.diagnosticNoPatchProbe ? injectNoPatchProbe(historyMessages) : historyMessages;
     publish(pending.scope.userId, {
         phase: 'injected', chatId: context.chatId, attemptId: pending.attemptId, mode: injected.mode,

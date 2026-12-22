@@ -1,6 +1,6 @@
 # FFMVU — правила работы для Claude
 
-Начать с `docs/handoff/` (самый свежий файл передачи), потом `docs/design/OVERVIEW_SPEC.md`, `docs/design/TABS_SPEC.md` и `tools/dev/README.md`.
+Начать с `docs/handoff/` (самый свежий файл передачи), потом `docs/design/OVERVIEW_SPEC.md`, `docs/design/TABS_SPEC.md` и `tools/dev/README.md`. Схема стейта и что модель пишет, а что считает код, — `docs/design/STATE_1.9.md`.
 
 ## Владелец и проект
 

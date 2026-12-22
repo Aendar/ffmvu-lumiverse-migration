@@ -1,6 +1,7 @@
 import type { FFMVUState, LegacyFFMVUState, MutableRecord } from './state-schema.js';
 import { STATE_SCHEMA_VERSION, V160_REDUCER_VERSION } from './state-schema.js';
 import { clone } from './domain/value-utils.js';
+import { DEFAULT_MONTHS, DEFAULT_WEEKDAYS } from './domain/calendar.js';
 
 export const LEGACY_DEFAULT_STATE: LegacyFFMVUState = {
   World_Calc: { Factions: {}, Locations: {}, Ruins: {}, Events: {} },
@@ -67,6 +68,14 @@ function createCurrentDefault(): FFMVUState {
     LastPhysAt: { Date: String((world.Date as unknown[])[0] ?? ''), Time: String((world.Time as unknown[])[0] ?? '') },
   };
   mainchar.Outfit = {};
+  // 1.9: one fact, one place (domain/schema19.ts).
+  delete mainchar.Talents;
+  delete mainchar.Ailments;
+  const narrative = state.Narrative as MutableRecord;
+  delete narrative.WorldSim;
+  narrative.Scene = { Focus: {} };
+  delete (state.World_Calc as MutableRecord).Ruins;
+  world.Calendar = { Era: 'год', Months: DEFAULT_MONTHS.map(month => ({ ...month })), Weekdays: [...DEFAULT_WEEKDAYS] };
   state.MVUStatMenu_DB_Ver = STATE_SCHEMA_VERSION;
   return state as unknown as FFMVUState;
 }

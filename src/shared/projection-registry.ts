@@ -1,6 +1,6 @@
 import type { FFMVUState, PromptView } from './state-schema.js';
-import { CURRENT_PROJECTION_VERSION, LEGACY_PROJECTION_VERSION, V160_PROJECTION_VERSION, V170_PROJECTION_VERSION } from './state-schema.js';
-import { buildPromptView, buildPromptViewV158, buildPromptViewV160, buildPromptViewV170 } from './projection.js';
+import { CURRENT_PROJECTION_VERSION, LEGACY_PROJECTION_VERSION, V160_PROJECTION_VERSION, V170_PROJECTION_VERSION, V180_PROJECTION_VERSION } from './state-schema.js';
+import { buildPromptView, buildPromptViewV158, buildPromptViewV160, buildPromptViewV170, buildPromptViewV180 } from './projection.js';
 
 export interface ProjectionImplementation {
   readonly version: string;
@@ -39,7 +39,13 @@ export const projectionV170: ProjectionImplementation = {
   build: state => buildPromptViewV170(state, { consumeAudit: false }).view,
 };
 
-export const currentProjectionV180: ProjectionImplementation = {
+/** Frozen 1.8 projection for existing journal nodes. */
+export const projectionV180: ProjectionImplementation = {
+  version: V180_PROJECTION_VERSION,
+  build: state => buildPromptViewV180(state, { consumeAudit: false }).view,
+};
+
+export const currentProjectionV190: ProjectionImplementation = {
   version: CURRENT_PROJECTION_VERSION,
   build: state => buildPromptView(state, { consumeAudit: false }).view,
 };
@@ -49,6 +55,7 @@ export function createProjectionRegistry(): ProjectionRegistry {
   registry.register(legacyProjectionV158);
   registry.register(projectionV160);
   registry.register(projectionV170);
-  registry.register(currentProjectionV180);
+  registry.register(projectionV180);
+  registry.register(currentProjectionV190);
   return registry;
 }

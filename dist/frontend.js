@@ -72,6 +72,8 @@ const VARIABLE_DYNAMIC_COLLECTION_PATTERNS = [
     ['Familiar', '*', 'Outfit', '*'],
     ['Narrative', 'GM_Notes', 'Active'],
     ['Narrative', 'GM_Notes', 'Archive'],
+    // 1.9: who is here; the retired collections above stay editable for chats not yet upgraded.
+    ['Narrative', 'Scene', 'Focus'],
     ['Narrative', 'WorldSim', 'Threads'],
     ['Narrative', 'WorldSim', 'Pressures'],
     ['Narrative', 'WorldSim', 'Archive'],
@@ -125,6 +127,102 @@ export function isKnownOrdinaryArrayPath(path) {
         return ['Aliases', 'Knowledge'].includes(path[2]);
     }
     return false;
+}
+
+// ---- bundled from dist/src/shared/domain/effects.js ----
+/**
+ * Effects, schema 1.9. A buff or a condition that changes a number carries
+ * `Mods`, written once by the model when the effect begins:
+ *
+ *   "vynoslivost": { Name: "Выносливость", Description: "…", Mods: { Sta_max: 10 } }
+ *   "kremnevka":   { Name: "Кремнёвка", Mods: { SemenMl: "x1.5", Thirst: 0.5 }, Until: { Date: "…", Time: "18:00" } }
+ *
+ * A number adds to the stat (or, for a rate, per hour); "x1.5" multiplies a
+ * rate. The system counts them while the effect lasts, so a bonus no longer
+ * disappears when equipment is recalculated, and a dated effect ends by itself.
+ */
+export const STAT_MOD_KEYS = ['Hp_max', 'Mp_max', 'Sta_max', 'Physical_attack', 'Physical_defense', 'Magic_attack', 'Magic_defense', 'Magic_assist'];
+export const RATE_KEYS = ['Hunger', 'Thirst', 'Bladder', 'SemenMl', 'Stamina'];
+/** Containers whose entries may carry Mods. */
+const FX_CONTAINERS = ['Buffs', 'Conditions'];
+function fxEntries(owner) {
+    const entries = [];
+    for (const container of FX_CONTAINERS) {
+        for (const value of Object.values(asRecord(owner[container]))) {
+            if (!isRecord(value))
+                continue;
+            const status = lower(value.Status);
+            if (status && status !== 'active')
+                continue;
+            if (isRecord(value.Mods))
+                entries.push(value);
+        }
+    }
+    return entries;
+}
+function fxMultiplier(value) {
+    const match = /^\s*[x×*]\s*(\d+(?:[.,]\d+)?)\s*$/i.exec(text(value));
+    return match ? Number(match[1].replace(',', '.')) : null;
+}
+function fxNumber(value) {
+    if (typeof value === 'number')
+        return Number.isFinite(value) ? value : null;
+    const parsed = Number(text(value).trim().replace(',', '.').replace(/^\+/, ''));
+    return text(value).trim() && Number.isFinite(parsed) ? parsed : null;
+}
+/** What the active effects add to each derived stat. */
+export function effectStatBonus(owner) {
+    const bonus = Object.fromEntries(STAT_MOD_KEYS.map(key => [key, 0]));
+    for (const entry of fxEntries(owner)) {
+        const mods = asRecord(entry.Mods);
+        for (const key of STAT_MOD_KEYS) {
+            const value = fxNumber(mods[key]);
+            if (value !== null)
+                bonus[key] += value;
+        }
+    }
+    return bonus;
+}
+/** How the active effects change each rate: an addition per hour and a multiplier. */
+export function effectRateMods(owner) {
+    const result = Object.fromEntries(RATE_KEYS.map(key => [key, { add: 0, times: 1 }]));
+    for (const entry of fxEntries(owner)) {
+        const mods = asRecord(entry.Mods);
+        for (const key of RATE_KEYS) {
+            if (mods[key] === undefined)
+                continue;
+            const times = fxMultiplier(mods[key]);
+            if (times !== null) {
+                result[key].times *= times;
+                continue;
+            }
+            const add = fxNumber(mods[key]);
+            if (add !== null)
+                result[key].add += add;
+        }
+    }
+    return result;
+}
+/** Keep only Mods the system understands; anything else stays free text elsewhere. */
+export function normalizeMods(value) {
+    if (!isRecord(value))
+        return undefined;
+    const result = {};
+    for (const key of [...STAT_MOD_KEYS, ...RATE_KEYS]) {
+        const raw = value[key];
+        if (raw === undefined || raw === null)
+            continue;
+        const times = fxMultiplier(raw);
+        if (times !== null) {
+            if (RATE_KEYS.includes(key))
+                result[key] = 'x' + times;
+            continue;
+        }
+        const add = fxNumber(raw);
+        if (add !== null)
+            result[key] = add;
+    }
+    return Object.keys(result).length ? result : undefined;
 }
 
 // ---- bundled from dist/src/shared/domain/equipment-rules.js ----
@@ -325,7 +423,8 @@ export function spendCorePoint(owner, attribute) {
     }
 }
 /**
- * Canonical current derived-stat formula owner. This runs only while preparing
+ * Canonical current derived-stat formula owner. Effects with Mods (buffs,
+ * conditions) are added on top, so a bonus survives every recalculation. This runs only while preparing
  * a new explicit transaction; historical replay never calls it.
  */
 export function recalculateEquipmentDerivedStats(owner) {
@@ -335,7 +434,9 @@ export function recalculateEquipmentDerivedStats(owner) {
     const oldMaxHp = numericValue(owner, 'Hp_max', 0);
     const oldMaxMp = numericValue(owner, 'Mp_max', 0);
     const oldMaxSta = numericValue(owner, 'Sta_max', 0);
-    const next = derivedStats(owner);
+    const rules = derivedStats(owner);
+    const effects = effectStatBonus(owner);
+    const next = Object.fromEntries(DERIVED_STATS.map(stat => [stat, rules[stat] + effects[stat]]));
     const { Hp_max: hpMax, Mp_max: mpMax, Sta_max: staMax } = next;
     for (const stat of DERIVED_STATS)
         setNumeric(owner, stat, next[stat]);
@@ -1548,10 +1649,41 @@ function ovKit(state) {
     card.append(condLine, wornBox);
     return card;
 }
-function ovSceneNpcs(state) {
+/** Who is here: since 1.9 the NPC keys of Scene.Focus (before it, Scene.PresentNPCs). */
+function ovPresentIds(state) {
     const scene = asRecord(asRecord(state.Narrative).Scene);
+    if (Array.isArray(scene.PresentNPCs))
+        return scene.PresentNPCs.map(String);
     const npcs = asRecord(asRecord(state.Narrative).NPCs);
-    const ids = Array.isArray(scene.PresentNPCs) ? scene.PresentNPCs : [];
+    return Object.keys(asRecord(scene.Focus)).filter(key => isRecord(npcs[key]));
+}
+/** Scene.Focus as one line: "Остап: за стойкой; Эйлис: у двери". */
+function ovFocusText(state) {
+    const scene = asRecord(asRecord(state.Narrative).Scene);
+    if (!isRecord(scene.Focus))
+        return statusText(scene.Focus, '').trim();
+    const npcs = asRecord(asRecord(state.Narrative).NPCs);
+    const familiar = asRecord(state.Familiar);
+    const nameOf = (key) => {
+        if (key === 'сцена')
+            return '';
+        if (key === 'player')
+            return statusText(asRecord(state.Mainchar).Name, 'Герой');
+        if (isRecord(familiar[key]))
+            return familiarDisplayName(familiar[key], key);
+        if (isRecord(npcs[key]))
+            return statusText(npcs[key].DisplayName ?? npcs[key].Name, key);
+        return key;
+    };
+    return Object.entries(scene.Focus)
+        .map(([key, phrase]) => [nameOf(key), statusText(phrase, '').trim()])
+        .filter(([, phrase]) => phrase)
+        .map(([name, phrase]) => name ? name + ': ' + phrase : phrase)
+        .join('; ');
+}
+function ovSceneNpcs(state) {
+    const npcs = asRecord(asRecord(state.Narrative).NPCs);
+    const ids = ovPresentIds(state);
     return ids.map(id => {
         const npc = asRecord(npcs[String(id)]);
         return {
@@ -1566,10 +1698,9 @@ function ovShortRole(role) {
 }
 function ovScene(state, npcs, withChips) {
     const card = ovEl('section', 'ov-card ov-scene');
-    const scene = asRecord(asRecord(state.Narrative).Scene);
     const focusLine = ovEl('div', 'ov-line');
     focusLine.appendChild(ovEl('span', 'ov-cap', 'Сцена'));
-    const focusText = statusText(scene.Focus, '').trim();
+    const focusText = ovFocusText(state);
     focusLine.appendChild(ovEl('span', 'ov-focus', focusText || '—'));
     card.appendChild(focusLine);
     if (withChips) {
@@ -2444,6 +2575,7 @@ function atCombat(main) {
     const level = n('Level'), str = n('Strength'), agi = n('Agility'), con = n('Constitution'), int = n('Intelligence'), wis = n('Wisdom');
     const rules = derivedStats(main);
     const worn = equipmentDerivedBonus(main);
+    const effects = effectStatBonus(main);
     const rows = [
         { stat: 'Hp_max', label: 'HP', word: 'здоровье', parts: [[20, 'база'], [con * 3, 'CON×3'], [level * 6, 'LVL×6']] },
         { stat: 'Mp_max', label: 'MP', word: 'мана', parts: [[50, 'база'], [int * 4, 'INT×4'], [wis * 2, 'WIS×2'], [level * 5, 'LVL×5']], third: true },
@@ -2471,8 +2603,10 @@ function atCombat(main) {
         }
         if (worn[row.stat])
             add(worn[row.stat], row.gear ?? 'вещи');
-        // Anything the formula does not know about: a buff, or a hand edit.
-        const rest = stored === null ? 0 : stored - rules[row.stat];
+        if (effects[row.stat])
+            add(effects[row.stat], 'эффекты');
+        // Anything the formula does not know about: a bonus written by hand.
+        const rest = stored === null ? 0 : stored - rules[row.stat] - effects[row.stat];
         if (rest)
             add(rest, 'ещё');
         const name = ovEl('div', 'at-row-name');
@@ -2557,12 +2691,16 @@ export function renderAttributesTab(tab, hooks) {
     const main = hooks.state.Mainchar;
     const left = ovEl('div', 'ov-col');
     left.append(atLevel(main), atAttributes(main, hooks), atCombat(main));
-    const skills = tkRecords(main.Skills).map(([key, item]) => {
+    // 1.9: talents are skills with Passive: true; they keep their own list.
+    const skills = tkRecords(main.Skills).filter(([, item]) => item.Passive !== true).map(([key, item]) => {
         const tier = statusText(item.Tier, '').trim();
         const cost = statusText(item.Cost, '').trim();
         return { name: tkTitle(key, item), desc: tkDesc(item), meta: [tier && (/^\d+$/.test(tier) ? 'Tier ' + tier : tier), /^[—–-]*$/.test(cost) ? '' : cost].filter(Boolean).join(' · '), value: item, path: ['Mainchar', 'Skills', key] };
     });
-    const talents = tkRecords(main.Talents).map(([key, item]) => ({ name: tkTitle(key, item), desc: tkDesc(item), value: item, path: ['Mainchar', 'Talents', key] }));
+    const talents = [
+        ...tkRecords(main.Skills).filter(([, item]) => item.Passive === true).map(([key, item]) => ({ name: tkTitle(key, item), desc: tkDesc(item), value: item, path: ['Mainchar', 'Skills', key] })),
+        ...tkRecords(main.Talents).map(([key, item]) => ({ name: tkTitle(key, item), desc: tkDesc(item), value: item, path: ['Mainchar', 'Talents', key] })),
+    ];
     const top = ovEl('div', 'at-top');
     top.append(atList('Навыки', 'at-skills', skills, 'навыков пока нет', hooks), atList('Таланты', '', talents, 'талантов пока нет', hooks));
     const right = ovEl('div', 'ov-col');
@@ -2935,7 +3073,8 @@ function fmPortrait(item, hooks) {
     box.append(image, edit);
     return box;
 }
-function fmPersonal(member) {
+function fmPersonal(item, hooks) {
+    const member = item.member;
     const pairs = ovEl('div', 'fm-pairs');
     const add = (label, value, locked = false) => {
         if (!value)
@@ -2947,9 +3086,11 @@ function fmPersonal(member) {
     for (const [label, field] of [['Пол', 'Gender'], ['Рост', 'Height'], ['Грудь', 'Cup_Size'], ['Фигура', 'Body_Measurements'], ['Волосы', 'CurrentHairstyle'], ['Близость, раз', 'Sex_count'], ['Lewdness', 'Lewdness'], ['Control', 'Control_desire'], ['M-level', 'M_level']]) {
         add(label, ovStr(member, field));
     }
-    const open = (ovNum(member, 'Affection') ?? 0) >= 90;
+    // 1.9: the gate is the familiar's Bond towards the player (Affection was merged into it).
+    const relation = fmRelation(hooks.state, [item.id, statusText(member.ID, item.id)]);
+    const open = ((relation ? ovNum(relation, 'Bond') : null) ?? ovNum(member, 'Affection') ?? 0) >= 90;
     const secret = ovStr(member, 'Secret');
-    add('Секрет', open ? secret : 'с 90 привязанности', !open);
+    add('Секрет', open ? secret : 'с 90 доверия', !open);
     const card = tkCard('', tkHead('Личное'), pairs);
     card.style.flex = 'none';
     return card;
@@ -3043,19 +3184,13 @@ export const FM_AXES = [
 function fmAttitude(item, hooks) {
     const relation = fmRelation(hooks.state, [item.id, statusText(item.member.ID, item.id)]);
     const axes = ovEl('div', 'fm-axes');
-    axes.appendChild(fmAxis('Привязанность', 'fm:' + item.id + ':affection', ovNum(item.member, 'Affection'), 'linear-gradient(90deg,#ff5c8d,#ff80ab)'));
     if (relation)
         for (const [label, field, color, centred] of FM_AXES)
             axes.appendChild(fmAxis(label, 'fm:' + item.id + ':' + field, ovNum(relation, field) ?? 0, color, centred));
     const card = tkCard('', tkHead('Отношение к герою'), axes);
     const dynamic = relation ? ovStr(relation, 'Dynamic') : '';
-    const shift = relation ? ovStr(relation, 'LastShift') : '';
-    if (dynamic || shift) {
-        const last = ovEl('div', 'fm-last', dynamic);
-        if (shift)
-            last.appendChild(ovEl('span', '', (dynamic ? ' · ' : '') + shift));
-        card.appendChild(last);
-    }
+    if (dynamic)
+        card.appendChild(ovEl('div', 'fm-last', dynamic));
     return card;
 }
 function fmMood(item, hooks) {
@@ -3080,11 +3215,13 @@ function fmKit(item, hooks) {
     const entries = [];
     for (const [domain, label] of [['Skills', ''], ['Spells', 'заклинание'], ['Talents', 'талант'], ['Buffs', 'эффект'], ['Ailments', 'недуг']]) {
         for (const [key, entry] of tkRecords(member[domain])) {
+            // 1.9: a talent is a skill with Passive: true.
+            const kind = domain === 'Skills' && entry.Passive === true ? 'талант' : label;
             const tier = statusText(entry.Tier, '').trim();
             const cost = statusText(entry.Cost, '').trim();
             entries.push({
                 name: tkTitle(key, entry), desc: tkDesc(entry), value: entry, path: ['Familiar', id, domain, key],
-                meta: [label, tier && (/^\d+$/.test(tier) ? 'Tier ' + tier : tier), /^[—–-]*$/.test(cost) ? '' : cost].filter(Boolean).join(' · '),
+                meta: [kind, tier && (/^\d+$/.test(tier) ? 'Tier ' + tier : tier), /^[—–-]*$/.test(cost) ? '' : cost].filter(Boolean).join(' · '),
             });
         }
     }
@@ -3114,7 +3251,7 @@ export function renderFamiliarsTab(tab, hooks) {
     if (!solo)
         grid.appendChild(fmPicker(members, selected, hooks));
     const side = ovEl('div', 'ov-col fm-side');
-    side.append(fmPortrait(selected, hooks), fmPersonal(selected.member));
+    side.append(fmPortrait(selected, hooks), fmPersonal(selected, hooks));
     const main = ovEl('div', 'ov-col');
     const first = ovEl('div', 'fm-two');
     first.style.gridTemplateColumns = 'minmax(0,1.3fr) minmax(0,1fr)';
@@ -3155,8 +3292,11 @@ const WD_REPUTATION = { hostile: 'враждебны', strained: 'натянут
 /** When an event happened, from whichever date it has. */
 function wdWhen(item, state) {
     for (const key of ['OccurredAt', 'BelievedOccurredAt', 'ObservedAt', 'LearnedAt', 'StartedAt']) {
-        if (isRecord(item[key]))
-            return tkWhen(state, ovStr(item[key], 'Date'), ovStr(item[key], 'Time'));
+        if (!isRecord(item[key]))
+            continue;
+        const when = tkWhen(state, ovStr(item[key], 'Date'), ovStr(item[key], 'Time'));
+        // 1.9: an uncertain date is OccurredAt with Approximate: true.
+        return when && (key === 'BelievedOccurredAt' || (key === 'OccurredAt' && item.Approximate === true)) ? 'примерно ' + when : when;
     }
     return '';
 }
@@ -3177,12 +3317,15 @@ const WD_BESIDE = 38;
 export function renderWorldTab(tab, hooks) {
     const world = asRecord(hooks.state.World_Calc);
     const section = (title, key) => {
-        const records = tkRecords(world[key]);
+        // 1.9: ruins are locations with Ruin: true; they keep their own card.
+        const source = key === 'Ruins' ? world.Locations : world[key];
+        const records = tkRecords(source).filter(([, item]) => key === 'Ruins' ? item.Ruin === true : key === 'Locations' ? item.Ruin !== true : true)
+            .concat(key === 'Ruins' ? tkRecords(world.Ruins) : []);
         if (!records.length)
             return null;
         const list = ovEl('div', 'tk-list');
         for (const [id, item] of records)
-            list.appendChild(tkEntry(wdEntry(key, id, item, hooks.state), hooks));
+            list.appendChild(tkEntry(wdEntry(key === 'Ruins' && item.Ruin === true ? 'Locations' : key, id, item, hooks.state), hooks));
         return tkCard('', tkHead(title + ' · ' + records.length), list);
     };
     const left = ovEl('div', 'ov-col');
@@ -3203,8 +3346,9 @@ export function renderWorldTab(tab, hooks) {
 }
 export function wdPeople(state) {
     const narrative = asRecord(state.Narrative);
-    const scene = asRecord(narrative.Scene).PresentNPCs;
-    const present = new Set((Array.isArray(scene) ? scene : []).map(String));
+    // 1.9: who is here is the set of Scene.Focus keys (before it, Scene.PresentNPCs).
+    const scene = asRecord(narrative.Scene);
+    const present = new Set(Array.isArray(scene.PresentNPCs) ? scene.PresentNPCs.map(String) : Object.keys(asRecord(scene.Focus)));
     const familiars = new Set(Object.entries(asRecord(state.Familiar)).flatMap(([id, member]) => [id, statusText(asRecord(member).ID, id)]));
     return Object.entries(asRecord(narrative.NPCs))
         .filter(([id, npc]) => isRecord(npc) && !familiars.has(id))
@@ -3242,25 +3386,20 @@ export function renderPeopleTab(tab, hooks) {
         const side = ovEl('div');
         side.style.minWidth = '0';
         const dynamic = relation ? ovStr(relation, 'Dynamic') : '';
-        const shift = relation ? ovStr(relation, 'LastShift') : '';
         if (relation) {
             const axes = ovEl('div', 'wd-axes');
             for (const [label, field, color, centred] of FM_AXES)
                 axes.appendChild(fmAxis(label, 'wd:' + id + ':' + field, ovNum(relation, field) ?? 0, color, centred));
             side.appendChild(axes);
-            if (dynamic || shift) {
-                const line = ovEl('div', 'wd-dynamic', dynamic);
-                if (shift)
-                    line.appendChild(ovEl('span', '', (dynamic ? ' · ' : '') + shift));
-                side.appendChild(line);
-            }
+            if (dynamic)
+                side.appendChild(ovEl('div', 'wd-dynamic', dynamic));
         }
         else
             side.appendChild(ovEl('div', 'tk-none', 'отношения ещё не сложились'));
         row.append(who, side);
         row.addEventListener('click', () => {
             const shown = {};
-            for (const [label, value] of [['Кто', role], ['Сейчас', status], ['Где', ovStr(npc, 'Location')], ['Виделись', seen], ['Отношение', dynamic], ['Последнее', shift]])
+            for (const [label, value] of [['Кто', role], ['Сейчас', status], ['Где', ovStr(npc, 'Location')], ['Виделись', seen], ['Отношение', dynamic], ['Почему', relation ? ovStr(relation, 'Evidence') : '']])
                 if (value)
                     shown[label] = value;
             hooks.detail(person.name, shown);
@@ -4996,7 +5135,15 @@ export function setup(ctx) {
         const form = document.createElement('form');
         form.className = 'ffsm-card';
         const grid = make('div', 'ffsm-formgrid');
-        const date = textInput('Day 1');
+        const date = textInput('304 год после падения Империи, 23 июня');
+        const weekday = document.createElement('select');
+        weekday.className = 'ffsm-input';
+        for (const [index, day] of ['понедельник', 'вторник', 'среда', 'четверг', 'пятница', 'суббота', 'воскресенье'].entries()) {
+            const option = document.createElement('option');
+            option.value = String(index);
+            option.textContent = day;
+            weekday.appendChild(option);
+        }
         const time = textInput('08:00');
         const weather = textInput('Clear');
         const location = textInput('Unspecified');
@@ -5015,7 +5162,7 @@ export function setup(ctx) {
         const charisma = textInput('85', 'number');
         charisma.min = '80';
         charisma.max = '100';
-        grid.append(field('Date', date), field('Time', time), field('Weather', weather), field('Location', location), field('Name', name), field('Age', age), field('Gender', gender), field('Race', race), field('Occupation', occupation), field('Level', level), field('EXP', exp), field('Core points', core), field('Charisma (80–100)', charisma));
+        grid.append(field('Date', date), field('Weekday', weekday), field('Time', time), field('Weather', weather), field('Location', location), field('Name', name), field('Age', age), field('Gender', gender), field('Race', race), field('Occupation', occupation), field('Level', level), field('EXP', exp), field('Core points', core), field('Charisma (80–100)', charisma));
         form.appendChild(grid);
         const statsCard = make('div', 'ffsm-card');
         statsCard.style.marginTop = '9px';
@@ -5078,6 +5225,7 @@ export function setup(ctx) {
                 requestId: requestId('newgame'),
                 gameStart: {
                     date: date.value.trim() || 'Day 1',
+                    weekday: Number(weekday.value) || 0,
                     time: time.value.trim() || '08:00',
                     weather: weather.value.trim() || 'Clear',
                     location: location.value.trim() || 'Unspecified',

@@ -5,6 +5,8 @@ import { createReducerRegistry } from '../../src/shared/reducer-registry.js';
 import { buildModelPatchAuthorizationView, assertModelPatchAuthorization } from '../../src/shared/patch-policy.js';
 import { extractLastJsonPatch, resolveContinueJsonPatchEvidence, resolveFinalJsonPatchEvidence } from '../../src/shared/model-output.js';
 import { EventStore } from '../../src/persistence/event-store.js';
+/** These checks pin the transaction mechanics of the frozen 1.8 reducer; 1.9 turns are covered in phase21. */
+const V180 = { reducerVersion: 'FFMVU-1.8.0', projectionVersion: 'FFMVU-1.8.0' };
 let passed = 0;
 function assert(value, message) { if (!value)
     throw new Error('ASSERT: ' + message); passed += 1; }
@@ -20,7 +22,7 @@ async function main() {
     const storage = new MemoryJsonStorage();
     const state = new StateService(storage, createReducerRegistry(), createProjectionRegistry());
     const scope = { userId: 'u', chatId: 'c' };
-    const genesis = await state.createGenesis(scope);
+    const genesis = await state.createGenesis(scope, V180);
     const frozen = await state.getProjectionForNode(scope, genesis.nodeId);
     const authorization = buildModelPatchAuthorizationView(frozen.view);
     const liveGoldenOutput = `<UpdateVariable><UpdateAnalysis>State updated.</UpdateAnalysis><JSONPatch>[{"op":"replace","path":"/Narrative/Turn","value":1},{"op":"replace","path":"/World/Location/0","value":"Дорога у городка Вязовый Брод"},{"op":"replace","path":"/Mainchar/Outfit/Initialized","value":true},{"op":"add","path":"/Mainchar/Outfit/Worn/shlyapa","value":{"Name":"Большая нависающая колдовская шляпа","Type":"Clothing","Slot":"Head","Layer":"Base","Placement":"на голове","Color":"тёплый оливковый с жёлтым узором","Material":"плотный войлок","Appearance":"широкие поля нависают над лицом, по тулье вышитый жёлтый ветвистый узор","Condition":"целая, слегка потёртая от дороги","Arrangement":"надета, слегка сдвинута вперёд"}},{"op":"add","path":"/Mainchar/Outfit/Worn/plashch","value":{"Name":"Согревающий плащ-накидка","Type":"Clothing","Slot":"Torso","Layer":"Outerwear","Placement":"на плечах, до середины бедра","Color":"тёмно-синий с вышивкой созвездий","Material":"плотная шерсть с магической пропиткой","Appearance":"плотная дорожная накидка, вышитые серебристые созвездия","Condition":"добротная","Arrangement":"застёгнута у горла"}},{"op":"add","path":"/Mainchar/Outfit/Worn/platye","value":{"Name":"Дорожное платье","Type":"Clothing","Slot":"Torso","Layer":"Base","Placement":"корпус","Color":"тёмно-оливковый","Material":"лёгкая, но плотная дорожная ткань","Appearance":"простое практичное платье для дороги","Condition":"чистое, выношенное","Arrangement":"подпоясано широким кожаным ремнём"}},{"op":"add","path":"/Mainchar/Outfit/Worn/sapogi","value":{"Name":"Высокие чёрные кожаные сапоги","Type":"Clothing","Slot":"Feet","Layer":"Base","Placement":"ноги до середины бедра","Color":"чёрный","Material":"гладкая кожа","Appearance":"высокие, выше середины бедра","Condition":"ухоженные","Arrangement":"надеты поверх чулок"}},{"op":"add","path":"/Mainchar/Outfit/Worn/chulki_bandelety","value":{"Name":"Чулки и бандалетки","Type":"Clothing","Slot":"Legs","Layer":"Underwear","Placement":"ноги под сапогами","Color":"приглушённый","Material":"тонкая ткань","Appearance":"дорожные чулки и бандалетки","Condition":"целые","Arrangement":"под сапогами"}},{"op":"add","path":"/Mainchar/Inventory/sumka","value":{"Name":"Кожаная сумка через плечо","Type":"Bag","Qty":1,"Desc":"Прочная дорожная сумка, носится через плечо."}},{"op":"add","path":"/Mainchar/Inventory/zapisnaya_knizhka","value":{"Name":"Записная книжка в кожаном чехле","Type":"Item","Qty":1,"Desc":"Увесистая записная книжка; чехол крепится на ремень."}},{"op":"add","path":"/Mainchar/Inventory/sergi","value":{"Name":"Изумрудные серьги","Type":"Accessory","Qty":1,"Desc":"Бабушкин подарок; надеты."}},{"op":"add","path":"/Mainchar/Inventory/kulon","value":{"Name":"Золотой кулон-дуб с изумрудными листьями","Type":"Accessory","Qty":1,"Desc":"Надет на шее."}},{"op":"add","path":"/Mainchar/Inventory/mednye_monety","value":{"Name":"Медные монеты","Type":"Money","Qty":85,"Desc":"Монеты в мешочке."}},{"op":"add","path":"/Mainchar/Inventory/serebryanye_monety","value":{"Name":"Серебряные монеты","Type":"Money","Qty":15,"Desc":"Монеты в мешочке."}},{"op":"replace","path":"/Narrative/Scene/LocationKey","value":"doroga_u_vyazovogo_broda"},{"op":"replace","path":"/Narrative/Scene/Focus","value":"Утренняя дорога у городка Вязовый Брод: открытые ворота, доска объявлений, равнодушная стража"},{"op":"replace","path":"/Narrative/Scene/LastBeat","value":"Эвелин стоит на дороге перед открытыми воротами городка; утренняя жизнь идёт мимо, никто к ней не обращается, дорога открыта в обе стороны"}]</JSONPatch></UpdateVariable>`;
@@ -91,7 +93,7 @@ async function main() {
     const rejectedStorage = new MemoryJsonStorage();
     const rejectedState = new StateService(rejectedStorage, createReducerRegistry(), createProjectionRegistry());
     const rejectedScope = { userId: 'u', chatId: 'rejected-model-patch' };
-    const rejectedGenesis = await rejectedState.createGenesis(rejectedScope);
+    const rejectedGenesis = await rejectedState.createGenesis(rejectedScope, V180);
     const rejectedFrozen = await rejectedState.getProjectionForNode(rejectedScope, rejectedGenesis.nodeId);
     let rejectedError = null;
     try {
@@ -123,7 +125,7 @@ async function main() {
     tupleCollisionSeed.Narrative.NextNpcId = 3;
     tupleCollisionSeed.Narrative.Scene.PresentNPCs = ['npc_0001', 'npc_0002'];
     tupleCollisionSeed.Narrative.Scene.Changed = false;
-    const tupleCollisionGenesis = await tupleCollisionState.createGenesis(tupleCollisionScope, { state: tupleCollisionSeed });
+    const tupleCollisionGenesis = await tupleCollisionState.createGenesis(tupleCollisionScope, { ...V180, state: tupleCollisionSeed });
     const tupleCollisionFrozen = await tupleCollisionState.getProjectionForNode(tupleCollisionScope, tupleCollisionGenesis.nodeId);
     const tupleCollisionResult = await tupleCollisionState.finalizeModelAttempt(tupleCollisionScope, {
         expectedParentNodeId: tupleCollisionGenesis.nodeId,
@@ -157,7 +159,7 @@ async function main() {
     const hphStorage = new MemoryJsonStorage();
     const hphState = new StateService(hphStorage, createReducerRegistry(), createProjectionRegistry());
     const hphScope = { userId: 'u', chatId: 'hph-structural-parent' };
-    const hphGenesis = await hphState.createGenesis(hphScope);
+    const hphGenesis = await hphState.createGenesis(hphScope, V180);
     assert(!Object.prototype.hasOwnProperty.call(hphGenesis.state.Narrative.Scene, 'HPH'), 'legacy reducer/default remains byte-compatible and does not pre-initialize HPH');
     const hphFrozen = await hphState.getProjectionForNode(hphScope, hphGenesis.nodeId);
     const hphOwner = {
@@ -187,7 +189,7 @@ async function main() {
     const explicitHphStorage = new MemoryJsonStorage();
     const explicitHphState = new StateService(explicitHphStorage, createReducerRegistry(), createProjectionRegistry());
     const explicitHphScope = { userId: 'u', chatId: 'hph-explicit-parent' };
-    const explicitHphGenesis = await explicitHphState.createGenesis(explicitHphScope);
+    const explicitHphGenesis = await explicitHphState.createGenesis(explicitHphScope, V180);
     const explicitHphFrozen = await explicitHphState.getProjectionForNode(explicitHphScope, explicitHphGenesis.nodeId);
     const explicitHphResult = await explicitHphState.finalizeModelAttempt(explicitHphScope, {
         expectedParentNodeId: explicitHphGenesis.nodeId,
@@ -215,7 +217,7 @@ async function main() {
     const flakyStorage = new CacheFailStorage();
     const flakyState = new StateService(flakyStorage, createReducerRegistry(), createProjectionRegistry());
     const flakyScope = { userId: 'u', chatId: 'cache-fault' };
-    const flakyGenesis = await flakyState.createGenesis(flakyScope);
+    const flakyGenesis = await flakyState.createGenesis(flakyScope, V180);
     const flakyFrozen = await flakyState.getProjectionForNode(flakyScope, flakyGenesis.nodeId);
     flakyStorage.failMaterializedTip = true;
     const cacheFaultCommit = await flakyState.finalizeModelAttempt(flakyScope, {
