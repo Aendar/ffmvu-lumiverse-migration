@@ -10,7 +10,7 @@ import { createDefaultState } from '../../src/shared/state-defaults.js';
 import { normalizeState, normalizeStateV170 } from '../../src/shared/state-normalize.js';
 import { validateState } from '../../src/shared/state-validate.js';
 import { V170_PROJECTION_VERSION, V170_REDUCER_VERSION } from '../../src/shared/state-schema.js';
-// Clothes: a garment is described once, then only Worn and an occasional State change.
+// Clothes: a garment is described once, then only Worn changes (State is retired since 28.12.2026).
 let passed = 0;
 function assert(value, message) {
     if (!value)
@@ -73,10 +73,11 @@ async function play(patch, state = opening) {
 }
 let after = await play([{ op: 'replace', path: '/Mainchar/Outfit/skirt/Worn', value: false }]);
 equal(after.Mainchar.Outfit.skirt, { ...opening.Mainchar.Outfit.skirt, Worn: false }, 'undressing is one field and nothing else moves');
-after = await play([{ op: 'replace', path: '/Mainchar/Outfit/skirt/State', value: 'порвана по шву' }, { op: 'remove', path: '/Mainchar/Outfit/boots/State' }]);
-assert(after.Mainchar.Outfit.skirt.State === 'порвана по шву' && !('State' in after.Mainchar.Outfit.boots), 'State can be written while absent and cleared');
-after = await play([{ op: 'add', path: '/Mainchar/Outfit/boots/State', value: '' }, { op: 'remove', path: '/Mainchar/Outfit/skirt/State' }, { op: 'remove', path: '/Mainchar/Outfit/skirt' }]);
-equal(after.Mainchar.Outfit, { boots: { Name: 'Сапоги (Чёрные)', Slot: 'Feet', Look: 'телячья кожа', Worn: true } }, 'clearing an absent State is harmless, a lost garment is removed');
+assert(!('State' in after.Mainchar.Outfit.boots), 'a turn erases a State left from before (it is retired)');
+after = await play([{ op: 'replace', path: '/Mainchar/Outfit/skirt/State', value: 'порвана по шву' }, { op: 'remove', path: '/Mainchar/Outfit/boots/State' }, { op: 'replace', path: '/World/Weather/0', value: 'Ветер' }]);
+assert(!('State' in after.Mainchar.Outfit.skirt) && !('State' in after.Mainchar.Outfit.boots) && after.World.Weather[0] === 'Ветер', 'writes to State are dropped and sink nothing');
+after = await play([{ op: 'add', path: '/Mainchar/Outfit/cloak', value: { Name: 'Плащ', Slot: 'Outerwear', Look: 'шерсть', State: 'мокрый', Worn: true } }, { op: 'remove', path: '/Mainchar/Outfit/skirt' }]);
+equal(after.Mainchar.Outfit, { boots: { Name: 'Сапоги (Чёрные)', Slot: 'Feet', Look: 'телячья кожа', Worn: true }, cloak: { Name: 'Плащ', Slot: 'Outerwear', Look: 'шерсть', Worn: true } }, 'a new garment comes without State, a lost one is removed');
 // ─── A preset that still speaks 1.7 ───
 after = await play([
     { op: 'replace', path: '/Mainchar/Outfit/Initialized', value: true },
@@ -88,7 +89,7 @@ after = await play([
     { op: 'replace', path: '/World/Weather/0', value: 'Дождь' },
 ]);
 equal(after.Mainchar.Outfit, {
-    skirt: { Name: 'Юбка до колена (Тёмно-зелёная)', Slot: 'Legs', Look: '', State: 'мокрая', Worn: false },
+    skirt: { Name: 'Юбка до колена (Тёмно-зелёная)', Slot: 'Legs', Look: '', Worn: false },
     boots: { Name: 'Сапоги (Чёрные)', Slot: 'Feet', Look: 'телячья кожа', Worn: true },
 }, 'old two-bucket moves land on the flat record');
 assert(after.World.Weather[0] === 'Дождь', 'and never sink the rest of the turn');

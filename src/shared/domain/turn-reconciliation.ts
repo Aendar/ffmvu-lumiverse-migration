@@ -1,3 +1,4 @@
+import { dropGarmentStates } from './outfit.js';
 import type { JsonPatchOperation } from '../json-patch.js';
 import { pointerParts } from '../json-pointer.js';
 import type { FFMVUState, MutableRecord } from '../state-schema.js';
@@ -234,6 +235,7 @@ export function reconcileTurn(before: FFMVUState, afterModel: FFMVUState, patch:
   for (const [id, member] of Object.entries(asRecord(next.Familiar))) if (isRecord(member)) owners.push([member, '/Familiar/' + id, asRecord(asRecord(before.Familiar)[id])]);
 
   for (const [owner, basePath, previous] of owners) {
+    dropGarmentStates(owner);
     expireEffects(owner, next);
     const levelled = levelUp(owner, basePath, t);
     // Derived stats move only when what they are made of moved (future-only, like equipment):

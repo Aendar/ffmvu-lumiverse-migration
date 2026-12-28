@@ -1,3 +1,4 @@
+import { RETIRED_GARMENT_FIELDS, withoutGarmentStates } from './outfit.js';
 import { pointerParts } from '../json-pointer.js';
 import { calendarRecord, findEra, formatClock, formatDate, normalizeCalendar, parseClock, parseDate } from './calendar.js';
 import { normalizeMods } from './effects.js';
@@ -388,6 +389,16 @@ export function translateRetiredOperations(state, patch) {
         if (root === 'World' && second === 'Calendar' && third === 'Today')
             continue;
         const depth = root === 'Mainchar' ? 1 : root === 'Familiar' ? 2 : -1;
+        if (depth > 0 && parts[depth] === 'Outfit') {
+            // A garment's State is retired: writes to it are dropped, whole garments come without it.
+            const rest = parts.slice(depth + 1);
+            if (rest.length >= 2 && RETIRED_GARMENT_FIELDS.has(rest[1]))
+                continue;
+            if (rest.length <= 1 && value !== undefined) {
+                result.push({ ...operation, value: withoutGarmentStates(value, rest.length ? 'garment' : 'outfit') });
+                continue;
+            }
+        }
         if (depth > 0 && parts.length > depth) {
             const field = parts[depth];
             const owner = depth === 1 ? state.Mainchar : asRecord(asRecord(state.Familiar)[parts[1]]);

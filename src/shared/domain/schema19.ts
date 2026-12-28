@@ -1,3 +1,4 @@
+import { RETIRED_GARMENT_FIELDS, withoutGarmentStates } from './outfit.js';
 import type { JsonPatchOperation } from '../json-patch.js';
 import { pointerParts } from '../json-pointer.js';
 import type { FFMVUState, MutableRecord } from '../state-schema.js';
@@ -357,6 +358,15 @@ export function translateRetiredOperations(state: FFMVUState, patch: readonly Js
     if (root === 'World' && second === 'Calendar' && third === 'Today') continue;
 
     const depth = root === 'Mainchar' ? 1 : root === 'Familiar' ? 2 : -1;
+    if (depth > 0 && parts[depth] === 'Outfit') {
+      // A garment's State is retired: writes to it are dropped, whole garments come without it.
+      const rest = parts.slice(depth + 1);
+      if (rest.length >= 2 && RETIRED_GARMENT_FIELDS.has(rest[1])) continue;
+      if (rest.length <= 1 && value !== undefined) {
+        result.push({ ...operation, value: withoutGarmentStates(value, rest.length ? 'garment' : 'outfit') } as JsonPatchOperation);
+        continue;
+      }
+    }
     if (depth > 0 && parts.length > depth) {
       const field = parts[depth];
       const owner = depth === 1 ? state.Mainchar as unknown as MutableRecord : asRecord(asRecord(state.Familiar)[parts[1]]);

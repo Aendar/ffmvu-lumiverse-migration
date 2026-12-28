@@ -496,7 +496,7 @@ function renderWardrobe(shadow, options) {
                     options.onIntent({ type: 'outfit.wear', owner: owner.ref, itemKey: item.key, worn: !item.worn });
                 });
                 card.append(main, action);
-                for (const [textValue, className] of [[item.look, 'outfit-item-detail'], [item.state, 'outfit-item-detail outfit-item-state']]) {
+                for (const [textValue, className] of [[item.look, 'outfit-item-detail']]) {
                     if (!textValue)
                         continue;
                     const detail = document.createElement('div');

@@ -6,7 +6,7 @@ import { asRecord, clone, isRecord, lower, text } from './value-utils.js';
  *   "stockings": { Name: "Чулки до бедра (Тёмно-оливковые)", Slot: "Legs", Look: "…", State: "…", Worn: true }
  *
  * Name, Slot and Look are written once. Dressing and undressing is the single
- * field Worn. State exists only while something lasting is wrong.
+ * field Worn. (State, the garment's condition, is retired: see RETIRED_GARMENT_FIELDS.)
  */
 export const OUTFIT_SLOTS = ['Outerwear', 'Head', 'Torso', 'Legs', 'Feet', 'Underwear', 'Extra'];
 const SLOT_BY_NAME = new Map(OUTFIT_SLOTS.map(slot => [slot.toLowerCase(), slot]));
@@ -89,6 +89,33 @@ export function flattenOutfit(raw) {
     for (const [key, value] of Object.entries(asRecord(source.Wardrobe)))
         put(key, value, false);
     return result;
+}
+/**
+ * Since 28.12.2026 a garment has no State: the model rewrote it nearly every turn
+ * for what is gone a moment later. Older states still carry it, and their
+ * frozen readers keep it (their hashes depend on it); the next turn drops it.
+ */
+export const RETIRED_GARMENT_FIELDS = new Set(['State', 'Condition']);
+/** Remove State from every garment of an owner; true when something went. */
+export function dropGarmentStates(owner) {
+    let dropped = false;
+    for (const item of Object.values(asRecord(owner.Outfit))) {
+        if (!isRecord(item))
+            continue;
+        for (const field of RETIRED_GARMENT_FIELDS)
+            if (field in item) {
+                delete item[field];
+                dropped = true;
+            }
+    }
+    return dropped;
+}
+/** A garment or a whole Outfit as written by the model, without State. */
+export function withoutGarmentStates(value, depth) {
+    if (!isRecord(value))
+        return value;
+    const strip = (item) => isRecord(item) ? Object.fromEntries(Object.entries(item).filter(([key]) => !RETIRED_GARMENT_FIELDS.has(key))) : item;
+    return depth === 'garment' ? strip(value) : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, strip(item)]));
 }
 /** What is on the body, from a state of any schema. */
 export function wornGarments(outfit) {

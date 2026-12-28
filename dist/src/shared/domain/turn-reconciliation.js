@@ -1,3 +1,4 @@
+import { dropGarmentStates } from './outfit.js';
 import { pointerParts } from '../json-pointer.js';
 import { dateFromDayNumber, dayNumber, formatClock, formatDate, normalizeCalendar, parseClock, parseDate } from './calendar.js';
 import { effectRateMods, effectStatBonus } from './effects.js';
@@ -237,6 +238,7 @@ export function reconcileTurn(before, afterModel, patch) {
         if (isRecord(member))
             owners.push([member, '/Familiar/' + id, asRecord(asRecord(before.Familiar)[id])]);
     for (const [owner, basePath, previous] of owners) {
+        dropGarmentStates(owner);
         expireEffects(owner, next);
         const levelled = levelUp(owner, basePath, t);
         // Derived stats move only when what they are made of moved (future-only, like equipment):

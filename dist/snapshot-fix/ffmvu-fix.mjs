@@ -554,6 +554,26 @@ function flattenOutfit(raw) {
     put(key, value, false);
   return result;
 }
+var RETIRED_GARMENT_FIELDS = /* @__PURE__ */ new Set(["State", "Condition"]);
+function dropGarmentStates(owner) {
+  let dropped = false;
+  for (const item of Object.values(asRecord(owner.Outfit))) {
+    if (!isRecord(item))
+      continue;
+    for (const field of RETIRED_GARMENT_FIELDS)
+      if (field in item) {
+        delete item[field];
+        dropped = true;
+      }
+  }
+  return dropped;
+}
+function withoutGarmentStates(value, depth) {
+  if (!isRecord(value))
+    return value;
+  const strip = (item) => isRecord(item) ? Object.fromEntries(Object.entries(item).filter(([key]) => !RETIRED_GARMENT_FIELDS.has(key))) : item;
+  return depth === "garment" ? strip(value) : Object.fromEntries(Object.entries(value).map(([key, item]) => [key, strip(item)]));
+}
 function validateOutfit(value, path2, errors) {
   if (!isRecord(value)) {
     errors.push(path2 + " is not an object");
@@ -1095,6 +1115,15 @@ function translateRetiredOperations(state, patch) {
     if (root === "World" && second === "Calendar" && third === "Today")
       continue;
     const depth = root === "Mainchar" ? 1 : root === "Familiar" ? 2 : -1;
+    if (depth > 0 && parts[depth] === "Outfit") {
+      const rest = parts.slice(depth + 1);
+      if (rest.length >= 2 && RETIRED_GARMENT_FIELDS.has(rest[1]))
+        continue;
+      if (rest.length <= 1 && value !== void 0) {
+        result.push({ ...operation, value: withoutGarmentStates(value, rest.length ? "garment" : "outfit") });
+        continue;
+      }
+    }
     if (depth > 0 && parts.length > depth) {
       const field = parts[depth];
       const owner = depth === 1 ? state.Mainchar : asRecord(asRecord(state.Familiar)[parts[1]]);
@@ -4185,6 +4214,7 @@ function reconcileTurn(before, afterModel, patch) {
     if (isRecord(member))
       owners.push([member, "/Familiar/" + id, asRecord(asRecord(before.Familiar)[id])]);
   for (const [owner, basePath2, previous] of owners) {
+    dropGarmentStates(owner);
     expireEffects(owner, next);
     const levelled = levelUp(owner, basePath2, t);
     const effectsMoved = JSON.stringify(effectStatBonus(owner)) !== JSON.stringify(effectStatBonus(previous));

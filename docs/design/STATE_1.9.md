@@ -98,7 +98,7 @@
 | Время событий | `OccurredAt`, `LearnedAt`, `ObservedAt`, `BelievedOccurredAt` | `OccurredAt` (неточное — с `Approximate: true`) и `LearnedAt` | два вопроса: когда случилось и когда узнали |
 | `Talents` | отдельный список без правил | навыки с `Passive: true`; на панели — свой список «Таланты», как раньше | одно и то же |
 | `Ailments` | рядом с `Conditions`, без правил | `Conditions` | одно и то же |
-| `Outfit` | — | без изменений (1.8) | уже упрощено |
+| `Outfit` | — | без изменений (1.8); с 28.12 без `State`, его стирает ход | уже упрощено |
 
 ## Что видит модель (MODEL_STATE)
 
