@@ -1,3 +1,4 @@
+import { type SkippedOperation } from '../shared/patch-salvage.js';
 import { type JsonPatchOperation } from '../shared/json-patch.js';
 import { type ModelPatchAuthorizationView } from '../shared/patch-policy.js';
 import type { ProjectionRegistry } from '../shared/projection-registry.js';
@@ -85,6 +86,8 @@ export interface FinalizeModelAttemptResult extends MaterializedState {
     committedNodeIds: string[];
     nextPromptViewHash: string;
     canonicalPatchHash?: string;
+    /** Model operations left out of the commit, and why. */
+    skippedOperations: SkippedOperation[];
 }
 export declare class StateService {
     private readonly storage;

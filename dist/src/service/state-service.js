@@ -1,6 +1,6 @@
+import { salvageModelPatch } from '../shared/patch-salvage.js';
 import { canonicalHash } from '../shared/hashing.js';
-import { applyJsonPatch, assertModelOperationPolicy, assertPatchResourceLimits, canonicalizeIncomingModelOperation } from '../shared/json-patch.js';
-import { assertModelPatchAuthorization } from '../shared/patch-policy.js';
+import { applyJsonPatch, assertPatchResourceLimits } from '../shared/json-patch.js';
 import { computeProjectionConsumptionPatchForReducer } from '../shared/projection-consumption.js';
 import { CURRENT_PROJECTION_VERSION, CURRENT_REDUCER_VERSION, LEGACY_PROJECTION_VERSION, LEGACY_REDUCER_VERSION, STATE_SCHEMA_VERSION, V180_REDUCER_VERSION } from '../shared/state-schema.js';
 import { createDefaultState, createLegacyDefaultState } from '../shared/state-defaults.js';
@@ -523,27 +523,24 @@ export class StateService {
             let workingState = structuredClone(parent.state);
             let hasModelPatch = false;
             let canonicalPatchHash;
+            let skippedOperations = [];
             let r1State;
             try {
                 assertPatchResourceLimits(rawPatch);
-                assertModelOperationPolicy(rawPatch);
                 const parentVersion = parentArtifact.value.reducerVersion;
                 const flatOutfit = parentVersion === CURRENT_REDUCER_VERSION || parentVersion === V180_REDUCER_VERSION;
                 const outfitPatch = flatOutfit ? translateOutfitOperations(parent.state, rawPatch) : rawPatch;
                 const currentPatch = parentVersion === CURRENT_REDUCER_VERSION ? translateRetiredOperations(parent.state, outfitPatch) : outfitPatch;
                 const patchWithStructuralParents = withRequiredModelStructuralParents(parent.state, currentPatch);
-                for (const rawOperation of patchWithStructuralParents) {
-                    const operations = canonicalizeIncomingModelOperation(workingState, rawOperation);
-                    for (const operation of operations) {
-                        canonicalPatch.push(structuredClone(operation));
-                        workingState = applyJsonPatch(workingState, [operation]);
-                    }
-                }
+                // One bad operation no longer sinks the turn: it is skipped and the rest is committed.
+                const salvaged = salvageModelPatch(parent.state, patchWithStructuralParents, input.authorization, reducer);
+                canonicalPatch = salvaged.canonicalPatch;
+                skippedOperations = salvaged.skipped;
+                workingState = salvaged.state;
                 assertPatchResourceLimits(canonicalPatch);
-                assertModelPatchAuthorization(parent.state, canonicalPatch, input.authorization);
                 hasModelPatch = canonicalPatch.length > 0;
                 canonicalPatchHash = hasModelPatch ? await canonicalHash(canonicalPatch) : undefined;
-                r1State = hasModelPatch ? reducer.normalize(workingState) : structuredClone(parent.state);
+                r1State = hasModelPatch ? reducer.normalize(applyJsonPatch(parent.state, canonicalPatch)) : structuredClone(parent.state);
                 const r1Errors = reducer.validate(r1State);
                 if (r1Errors.length)
                     throw new Error('Invalid model commit result: ' + r1Errors.join('; '));
@@ -675,6 +672,7 @@ export class StateService {
                 modelCommitId, systemCommitId, transactionId: commits.length ? transactionId : null,
                 committedNodeIds: commits.map(commit => commit.id), nextPromptViewHash,
                 ...(canonicalPatchHash ? { canonicalPatchHash } : {}),
+                skippedOperations,
             };
         });
     }

@@ -1,5 +1,5 @@
 import { MemoryJsonStorage } from '../../src/persistence/storage-port.js';
-import { ModelPatchRejectedError, StateService } from '../../src/service/state-service.js';
+import { StateService } from '../../src/service/state-service.js';
 import { createProjectionRegistry } from '../../src/shared/projection-registry.js';
 import { createReducerRegistry } from '../../src/shared/reducer-registry.js';
 import { buildModelPatchAuthorizationView, assertModelPatchAuthorization } from '../../src/shared/patch-policy.js';
@@ -95,25 +95,19 @@ async function main() {
     const rejectedScope = { userId: 'u', chatId: 'rejected-model-patch' };
     const rejectedGenesis = await rejectedState.createGenesis(rejectedScope, V180);
     const rejectedFrozen = await rejectedState.getProjectionForNode(rejectedScope, rejectedGenesis.nodeId);
-    let rejectedError = null;
-    try {
-        await rejectedState.finalizeModelAttempt(rejectedScope, {
-            expectedParentNodeId: rejectedGenesis.nodeId,
-            expectedParentStateHash: rejectedGenesis.stateHash,
-            patch: [{ op: 'replace', path: '/Narrative/Turn/0', value: 1 }],
-            authorization: buildModelPatchAuthorizationView(rejectedFrozen.view),
-            projectionVersion: rejectedFrozen.projectionVersion,
-            promptProtocolVersion: rejectedFrozen.promptProtocolVersion,
-            anchor: { messageId: 'bad-a1', variantId: 'bad-v1', generationId: 'bad-g1', attemptId: 'bad-attempt-1', messageRole: 'assistant', lineageAnchorId: 'bad-v1' },
-            requestId: 'bad-attempt-1',
-        });
-    }
-    catch (error) {
-        rejectedError = error;
-    }
-    const rejectedHead = await new EventStore(rejectedStorage).resolveStoreHead(rejectedScope);
-    assert(rejectedError instanceof ModelPatchRejectedError && String(rejectedError).includes('Missing replace path: /Narrative/Turn/0'), 'invalid model JSONPatch is classified as a model rejection');
-    assert(rejectedHead.status === 'ok' && rejectedHead.head?.semanticTipNodeId === rejectedGenesis.nodeId, 'rejected model JSONPatch writes no partial state or StoreRevision');
+    // Since 30.12.2026 a broken operation is skipped, not the whole patch: here it was the only one.
+    const rejectedResult = await rejectedState.finalizeModelAttempt(rejectedScope, {
+        expectedParentNodeId: rejectedGenesis.nodeId,
+        expectedParentStateHash: rejectedGenesis.stateHash,
+        patch: [{ op: 'replace', path: '/Narrative/Turn/0', value: 1 }],
+        authorization: buildModelPatchAuthorizationView(rejectedFrozen.view),
+        projectionVersion: rejectedFrozen.projectionVersion,
+        promptProtocolVersion: rejectedFrozen.promptProtocolVersion,
+        anchor: { messageId: 'bad-a1', variantId: 'bad-v1', generationId: 'bad-g1', attemptId: 'bad-attempt-1', messageRole: 'assistant', lineageAnchorId: 'bad-v1' },
+        requestId: 'bad-attempt-1',
+    });
+    assert(rejectedResult.status === 'no_patch' && rejectedResult.skippedOperations.some(item => item.kind === 'error' && item.path === '/Narrative/Turn/0'), 'a broken operation is skipped and reported');
+    assert(rejectedResult.modelCommitId === null && rejectedResult.state.Narrative.Turn === rejectedGenesis.state.Narrative.Turn, 'a patch of nothing but broken operations commits no model change');
     const tupleCollisionStorage = new MemoryJsonStorage();
     const tupleCollisionState = new StateService(tupleCollisionStorage, createReducerRegistry(), createProjectionRegistry());
     const tupleCollisionScope = { userId: 'u', chatId: 'tuple-collision' };

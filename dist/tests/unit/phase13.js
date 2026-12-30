@@ -1,4 +1,4 @@
-import { StateService, ModelPatchRejectedError } from '../../src/service/state-service.js';
+import { StateService } from '../../src/service/state-service.js';
 import { MemoryJsonStorage } from '../../src/persistence/storage-port.js';
 import { createProjectionRegistry } from '../../src/shared/projection-registry.js';
 import { createReducerRegistry } from '../../src/shared/reducer-registry.js';
@@ -91,14 +91,10 @@ async function main() {
     ], 'e2e');
     assert(result.status === 'committed', 'follow-up patch commits');
     assert(result.state.Narrative.NPCs.npc_0002?.Location === 'двор', 'follow-up value is in the committed state');
-    let rejected = null;
-    try {
-        await finalize([{ op: 'add', path: '/Narrative/NPCs/npc_0002/Location', value: 'двор' }], 'e2e-bad');
-    }
-    catch (error) {
-        rejected = error;
-    }
-    assert(rejected instanceof ModelPatchRejectedError, 'orphan field write is still rejected at commit time');
+    // Since 30.12.2026 the bad write is skipped, the rest of the patch still lands.
+    const orphan = await finalize([{ op: 'add', path: '/Narrative/NPCs/npc_0002/Location', value: 'двор' }, { op: 'replace', path: '/World/Weather/0', value: 'Туман' }], 'e2e-bad');
+    assert(orphan.skippedOperations.some(item => item.kind === 'error' && item.path === '/Narrative/NPCs/npc_0002/Location') && !orphan.state.Narrative.NPCs.npc_0002, 'orphan field write is still refused at commit time');
+    assert(orphan.state.World.Weather[0] === 'Туман', 'and the rest of that patch is committed');
     console.log(`phase13 same-patch follow-up checks passed: ${passed}`);
 }
 main().catch(error => { console.error(error); throw error; });

@@ -2546,12 +2546,6 @@ function assertPatchResourceLimits(operations, limits = DEFAULT_PATCH_RESOURCE_L
       throw new Error("MAX_SINGLE_VALUE_BYTES exceeded");
   }
 }
-function assertModelOperationPolicy(operations) {
-  for (const operation of operations) {
-    if (!["add", "replace", "remove"].includes(operation.op))
-      throw new Error("Model operation not allowed: " + operation.op);
-  }
-}
 function canonicalizeTupleOperation(state, operation) {
   const op = lower(operation.op);
   if (!["add", "replace", "test"].includes(op) || !("value" in operation))
@@ -2619,8 +2613,8 @@ var MODEL_PATCH_AUTHORIZATION_VERSION = "ffmvu-model-auth-v1";
 function hasOwn(record, key) {
   return isRecord(record) && Object.prototype.hasOwnProperty.call(record, key);
 }
-function deny(message) {
-  throw new Error("MODEL_PATCH_UNAUTHORIZED: " + message);
+function deny(message2) {
+  throw new Error("MODEL_PATCH_UNAUTHORIZED: " + message2);
 }
 function createdKey(label, id) {
   return label + "\0" + id;
@@ -2629,8 +2623,8 @@ function authorizeProjectedCollection(operation, parts, baseCollection, visibleI
   const id = parts[idIndex];
   if (!id)
     deny(label + " id missing");
-  const exists = hasOwn(baseCollection, id);
-  if (exists) {
+  const exists2 = hasOwn(baseCollection, id);
+  if (exists2) {
     if (!visibleIds.includes(id))
       deny(label + " entity omitted from frozen projection: " + id);
     return;
@@ -2669,8 +2663,8 @@ function authorizeFamiliarInterior(operation, parts, baseState) {
   if (!entryId)
     deny("Familiar." + domain + " collection replacement is not allowed");
   const entries = asRecord(member[domain]);
-  const exists = hasOwn(entries, entryId);
-  if (!exists) {
+  const exists2 = hasOwn(entries, entryId);
+  if (!exists2) {
     if (operation.op !== "add" || parts.length !== 4)
       deny("new Familiar." + domain + " entry must be one exact add");
     if (Object.keys(entries).length >= limit)
@@ -2714,10 +2708,10 @@ function assertModelPatchAuthorization(baseState, operations, authorization) {
     }
     if (parts[0] === "Familiar") {
       const familiarId = parts[1];
-      const exists = hasOwn(baseState.Familiar, familiarId);
-      const followUp = !exists && created.has(createdKey("Familiar", familiarId));
+      const exists2 = hasOwn(baseState.Familiar, familiarId);
+      const followUp = !exists2 && created.has(createdKey("Familiar", familiarId));
       authorizeProjectedCollection(operation, parts, baseState.Familiar, authorization.familiarIds, "Familiar", 1, created);
-      if (!exists && !followUp) {
+      if (!exists2 && !followUp) {
         if (!hasOwn(baseState.Narrative.NPCs, familiarId))
           deny("new Familiar must promote an existing Narrative.NPCs actor: " + familiarId);
         if (!authorization.npcIds.includes(familiarId))
@@ -2758,9 +2752,9 @@ function assertModelPatchAuthorization(baseState, operations, authorization) {
     }
     if (parts[1] === "NPCs") {
       const id = parts[2];
-      const exists = hasOwn(baseState.Narrative.NPCs, id);
+      const exists2 = hasOwn(baseState.Narrative.NPCs, id);
       authorizeProjectedCollection(operation, parts, baseState.Narrative.NPCs, authorization.npcIds, "Narrative.NPCs", 2, created);
-      if (!exists)
+      if (!exists2)
         newNpcIds.push(id);
       continue;
     }
@@ -2812,6 +2806,129 @@ function assertModelPatchAuthorization(baseState, operations, authorization) {
   } else if (nextNpcOps.length) {
     deny("Narrative.NextNpcId cannot change without new NPC creation");
   }
+}
+
+// dist/src/shared/patch-salvage.js
+var REASONS = [
+  [/^Missing (?:object|replace|remove|array)? ?path/i, "\u0442\u0430\u043A\u043E\u0433\u043E \u043F\u043E\u043B\u044F \u043D\u0435\u0442"],
+  [/^AMBIGUOUS_TUPLE_SHAPE/, "\u043D\u0435\u043F\u043E\u043D\u044F\u0442\u043D\u043E, \u043C\u0435\u043D\u044F\u0442\u044C \u0437\u043D\u0430\u0447\u0435\u043D\u0438\u0435 \u0438\u043B\u0438 \u043F\u043E\u0434\u043F\u0438\u0441\u044C"],
+  [/^Invalid array index|index out of/i, "\u043D\u0435\u0442 \u0442\u0430\u043A\u043E\u0433\u043E \u043D\u043E\u043C\u0435\u0440\u0430 \u0432 \u0441\u043F\u0438\u0441\u043A\u0435"]
+];
+var message = (error) => {
+  const raw = String(error instanceof Error ? error.message : error).replace(/^Error:\s*/, "");
+  return REASONS.find(([pattern]) => pattern.test(raw))?.[1] ?? raw;
+};
+function exists(state, path2) {
+  try {
+    pointerGet(state, path2);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function parentPath(path2) {
+  const parts = pointerParts(path2);
+  return parts.length <= 1 ? "" : "/" + parts.slice(0, -1).map((part) => part.replace(/~/g, "~0").replace(/\//g, "~1")).join("/");
+}
+function lenient(state, operation) {
+  if (operation.op === "remove" && !exists(state, operation.path))
+    return { noop: "\u0443\u0434\u0430\u043B\u044F\u0442\u044C \u043D\u0435\u0447\u0435\u0433\u043E: \u043F\u043E\u043B\u044F \u0443\u0436\u0435 \u043D\u0435\u0442" };
+  if (operation.op === "replace" && !exists(state, operation.path)) {
+    const parent = parentPath(operation.path);
+    if (parent === "" || exists(state, parent))
+      return { op: "add", path: operation.path, value: operation.value };
+  }
+  return operation;
+}
+function run(base, patch, excluded) {
+  let working = structuredClone(base);
+  const canonical = [];
+  const owners = [];
+  const used = [];
+  const structural = [];
+  patch.forEach((raw, index) => {
+    if (excluded.has(index))
+      return;
+    const operation = lenient(working, raw);
+    if ("noop" in operation) {
+      structural.push({ index, op: raw.op, path: raw.path, kind: "noop", reason: operation.noop });
+      return;
+    }
+    if (!["add", "replace", "remove"].includes(operation.op)) {
+      structural.push({ index, op: raw.op, path: raw.path, kind: "error", reason: "\u043E\u043F\u0435\u0440\u0430\u0446\u0438\u044F " + raw.op + " \u043C\u043E\u0434\u0435\u043B\u0438 \u0437\u0430\u043F\u0440\u0435\u0449\u0435\u043D\u0430" });
+      return;
+    }
+    try {
+      const pieces = canonicalizeIncomingModelOperation(working, operation);
+      let next = working;
+      for (const piece of pieces)
+        next = applyJsonPatch(next, [piece]);
+      working = next;
+      for (const piece of pieces) {
+        canonical.push(structuredClone(piece));
+        owners.push(index);
+      }
+      used.push(index);
+    } catch (error) {
+      structural.push({ index, op: raw.op, path: raw.path, kind: "error", reason: message(error) });
+    }
+  });
+  return { canonical, owners, used, state: working, structural };
+}
+function authorizationFault(base, canonical, authorization) {
+  try {
+    assertModelPatchAuthorization(base, canonical, authorization);
+    return null;
+  } catch {
+  }
+  for (let length = 1; length <= canonical.length; length += 1) {
+    try {
+      assertModelPatchAuthorization(base, canonical.slice(0, length), authorization);
+    } catch (error) {
+      return { at: length - 1, reason: message(error) };
+    }
+  }
+  return null;
+}
+function errorsOf(reducer, state) {
+  try {
+    return reducer.validate(reducer.normalize(state));
+  } catch (error) {
+    return [message(error)];
+  }
+}
+function salvageModelPatch(base, patch, authorization, reducer) {
+  const excluded = /* @__PURE__ */ new Map();
+  for (let round2 = 0; round2 <= patch.length + 1; round2 += 1) {
+    const attempt = run(base, patch, excluded);
+    const fault = authorizationFault(base, attempt.canonical, authorization);
+    if (fault) {
+      const index = attempt.owners[fault.at];
+      excluded.set(index, { index, op: patch[index].op, path: patch[index].path, kind: "error", reason: "\u043C\u043E\u0434\u0435\u043B\u0438 \u043D\u0435\u043B\u044C\u0437\u044F: " + fault.reason });
+      continue;
+    }
+    const errors = errorsOf(reducer, attempt.state);
+    if (!errors.length) {
+      const skipped = [...excluded.values(), ...attempt.structural].sort((a, b) => a.index - b.index);
+      return { canonicalPatch: attempt.canonical, state: reducer.normalize(attempt.state), skipped };
+    }
+    let best = null;
+    for (const index of [...attempt.used].reverse()) {
+      const without = new Map(excluded).set(index, { index, op: "", path: "", kind: "error", reason: "" });
+      const trial = run(base, patch, without);
+      if (authorizationFault(base, trial.canonical, authorization))
+        continue;
+      const count = errorsOf(reducer, trial.state).length;
+      if (count < errors.length && (!best || count < best.count))
+        best = { index, count };
+      if (count === 0)
+        break;
+    }
+    if (!best)
+      throw new Error("Invalid model commit result: " + errors.join("; "));
+    excluded.set(best.index, { index: best.index, op: patch[best.index].op, path: patch[best.index].path, kind: "error", reason: "\u043F\u043E\u0441\u043B\u0435 \u043D\u0435\u0451 \u0441\u043E\u0441\u0442\u043E\u044F\u043D\u0438\u0435 \u043D\u0435 \u043F\u0440\u043E\u0445\u043E\u0434\u0438\u0442 \u043F\u0440\u043E\u0432\u0435\u0440\u043A\u0443: " + errors.join("; ") });
+  }
+  throw new Error("Invalid model commit result: patch could not be reduced to a valid one");
 }
 
 // dist/src/shared/projection-consumption.js
@@ -4317,8 +4434,8 @@ function reconcileModelEquipmentState(before, afterModel, canonicalPatch) {
 // dist/src/service/state-service.js
 var HPH_SCENE_ROOT = "/Narrative/Scene/HPH";
 var ModelPatchRejectedError = class extends Error {
-  constructor(message) {
-    super(message);
+  constructor(message2) {
+    super(message2);
     this.name = "ModelPatchRejectedError";
   }
 };
@@ -4838,27 +4955,23 @@ var StateService = class {
       let workingState = structuredClone(parent.state);
       let hasModelPatch = false;
       let canonicalPatchHash;
+      let skippedOperations = [];
       let r1State;
       try {
         assertPatchResourceLimits(rawPatch);
-        assertModelOperationPolicy(rawPatch);
         const parentVersion = parentArtifact.value.reducerVersion;
         const flatOutfit = parentVersion === CURRENT_REDUCER_VERSION || parentVersion === V180_REDUCER_VERSION;
         const outfitPatch = flatOutfit ? translateOutfitOperations(parent.state, rawPatch) : rawPatch;
         const currentPatch = parentVersion === CURRENT_REDUCER_VERSION ? translateRetiredOperations(parent.state, outfitPatch) : outfitPatch;
         const patchWithStructuralParents = withRequiredModelStructuralParents(parent.state, currentPatch);
-        for (const rawOperation of patchWithStructuralParents) {
-          const operations = canonicalizeIncomingModelOperation(workingState, rawOperation);
-          for (const operation of operations) {
-            canonicalPatch.push(structuredClone(operation));
-            workingState = applyJsonPatch(workingState, [operation]);
-          }
-        }
+        const salvaged = salvageModelPatch(parent.state, patchWithStructuralParents, input.authorization, reducer);
+        canonicalPatch = salvaged.canonicalPatch;
+        skippedOperations = salvaged.skipped;
+        workingState = salvaged.state;
         assertPatchResourceLimits(canonicalPatch);
-        assertModelPatchAuthorization(parent.state, canonicalPatch, input.authorization);
         hasModelPatch = canonicalPatch.length > 0;
         canonicalPatchHash = hasModelPatch ? await canonicalHash(canonicalPatch) : void 0;
-        r1State = hasModelPatch ? reducer.normalize(workingState) : structuredClone(parent.state);
+        r1State = hasModelPatch ? reducer.normalize(applyJsonPatch(parent.state, canonicalPatch)) : structuredClone(parent.state);
         const r1Errors = reducer.validate(r1State);
         if (r1Errors.length)
           throw new Error("Invalid model commit result: " + r1Errors.join("; "));
@@ -5042,7 +5155,8 @@ var StateService = class {
         transactionId: commits.length ? transactionId : null,
         committedNodeIds: commits.map((commit) => commit.id),
         nextPromptViewHash,
-        ...canonicalPatchHash ? { canonicalPatchHash } : {}
+        ...canonicalPatchHash ? { canonicalPatchHash } : {},
+        skippedOperations
       };
     });
   }
@@ -5212,12 +5326,12 @@ function firstFault(source) {
   }
 }
 function where(source, error) {
-  const message = String(error instanceof Error ? error.message : error);
-  let position = Number((/position (\d+)/.exec(message) ?? [])[1]);
+  const message2 = String(error instanceof Error ? error.message : error);
+  let position = Number((/position (\d+)/.exec(message2) ?? [])[1]);
   if (!Number.isFinite(position))
     position = firstFault(source);
   if (position < 0)
-    return message;
+    return message2;
   const before = source.slice(0, position);
   const line = before.split("\n").length;
   const column = position - before.lastIndexOf("\n");

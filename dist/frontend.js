@@ -4223,6 +4223,14 @@ export function statusMessage(status) {
         const why = PATCH_FAILURE_TEXT[String(status.failureClass ?? '')] ?? 'патч не применился';
         return { text: 'Ответ сохранён, но состояние за этот ход не изменилось: ' + why + '. Можно перегенерировать ответ или поправить переменные вручную.', kind: 'error' };
     }
+    if (phase === 'commit_complete') {
+        const lost = (Array.isArray(status.skippedOperations) ? status.skippedOperations : [])
+            .filter((item) => Boolean(item) && typeof item === 'object' && item.kind === 'error');
+        if (!lost.length)
+            return null;
+        const shown = lost.slice(0, 3).map(item => String(item.path ?? '') + ' — ' + String(item.reason ?? '')).join('; ');
+        return { text: 'Состояние за ход записано, но ' + lost.length + ' ' + (lost.length === 1 ? 'изменение модели пропущено' : 'изменений модели пропущено') + ': ' + shown + (lost.length > 3 ? '; …' : '') + '. Остальное применено.', kind: 'info' };
+    }
     if (phase === 'model_commit_conflict' || phase === 'unreconciled') {
         return { text: 'Состояние за этот ход не записано: пока модель писала, состояние изменилось. Перегенерируй ответ или открой FFMVU, чтобы восстановить.', kind: 'error' };
     }

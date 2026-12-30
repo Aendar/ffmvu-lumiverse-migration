@@ -1312,6 +1312,7 @@ async function finalizeContinueModelCommit(payload, pending) {
             variantId: pending.continuePreVariantId,
             generationType: 'continue',
             status: finalized.status,
+            skippedOperations: finalized.skippedOperations,
             modelCommitId: finalized.modelCommitId,
             systemCommitId: finalized.systemCommitId,
             transactionId: finalized.transactionId,
@@ -1602,6 +1603,7 @@ async function finalizeModelCommit(payload) {
         publish(userId, {
             phase: 'commit_complete', chatId: payload.chatId, generationId: payload.generationId, messageId: saved.id, variantId,
             status: finalized.status, modelCommitId: finalized.modelCommitId, systemCommitId: finalized.systemCommitId,
+            skippedOperations: finalized.skippedOperations,
             transactionId: finalized.transactionId, committedNodeIds: finalized.committedNodeIds,
             finalNodeId: finalized.nodeId, finalStateHash: finalized.stateHash,
             deliveredPromptViewHash: pending.promptViewHash, nextPromptViewHash: finalized.nextPromptViewHash,
